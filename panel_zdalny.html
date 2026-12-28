@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sterownik AC/LP – panel zdalny</title>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+<!-- Panel zdalny (MQTT przez EMQX) w wyglądzie strony WWW sterownika (v3.21+): pasek statusu, kafelki, sekcje w kartach.
+     Klucze pól znane panelowi są pokazane w kafelkach i sekcjach; pola i nastawy, których panel nie zna, trafiają do
+     sekcji "Inne" (dodanie pola w sterowniku nie wymaga zmiany panelu). Protokół: ZDALNY_PROTOKOL.md. -->
+<style>
+:root{--t:#1d2530;--s:#5f6b7a;--l:#dfe4ea;--a:#1f6fd1;--z:#2a9d3a;--c:#d62828}*{box-sizing:border-box}
+body{margin:0;background:#eef1f5;color:var(--t);font:15px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+header{background:#1d2530;color:#fff;padding:10px 16px;display:flex;flex-wrap:wrap;gap:4px 18px;justify-content:space-between;align-items:baseline}
+header b{font-size:18px}header span,.hz{color:#a9b4c2;font-size:13px}
+main{max-width:980px;margin:0 auto;padding:12px}
+.kafle{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:10px}
+.kafel{background:#fff;border:1px solid var(--l);border-top:4px solid #c9d1db;border-radius:10px;padding:9px 12px}
+.kafel h5{margin:0;font-size:11px;color:var(--s);text-transform:uppercase;letter-spacing:.05em}
+.kafel .d{font-size:23px;font-weight:600;margin:1px 0}.kafel .m{font-size:13px;color:var(--s)}
+.kafel.on{border-top-color:var(--z)}.kafel.ak{border-top-color:var(--a)}.kafel.pv{border-top-color:#e08a00}
+.kafel.al{border-top-color:var(--c)}.kafel.so{border-top-color:#d62828}
+a.kafel{display:block;text-decoration:none;color:inherit;transition:box-shadow .15s;cursor:pointer}a.kafel:hover{box-shadow:0 3px 10px rgba(0,0,0,.12)}
+.kafel .w{font-size:15px;margin:4px 0}.kafel .w span{font-size:13px;color:var(--s)}
+table.mt{width:auto;margin:2px 0}table.mt td{border:0;padding:1px 10px 1px 0;font-size:13px;color:var(--t)}
+.pas{height:6px;background:#e6e9ee;border-radius:3px;overflow:hidden;margin:3px 0}.pas i{display:block;height:100%}
+nav{display:flex;flex-wrap:wrap;gap:2px;margin:14px 0 2px}
+a.b,a.akt{display:inline-block;padding:6px 12px;margin:2px;border:1px solid var(--l);border-radius:8px;background:#fff;color:var(--t);text-decoration:none;font-size:14px;cursor:pointer}
+a.b:hover{border-color:var(--a);color:var(--a)}a.akt{background:var(--a);border-color:var(--a);color:#fff}
+.karta{background:#fff;border:1px solid var(--l);border-radius:10px;padding:2px 16px 12px;margin:12px 0}
+.karta h3{margin:12px 0 8px;font-size:18px}h4{margin:18px 0 6px}
+table{border-collapse:collapse;width:100%}td{padding:7px 8px;vertical-align:top;border-bottom:1px solid #eef1f4}td.p{white-space:nowrap}
+.op{color:var(--s);font-size:13px}.kom{background:#e6f4e6;border:1px solid #bfe0bf;border-radius:8px;padding:8px 12px}
+input,select{font:inherit;padding:5px 8px;border:1px solid #c3cbd5;border-radius:6px;background:#fff}
+input[type=number]{width:7em}input[type=checkbox]{padding:0}
+button{font:inherit;background:var(--a);color:#fff;border:0;border-radius:8px;padding:6px 14px;cursor:pointer;margin-left:6px}
+button:hover{background:#1858a8}a{color:var(--a)}.stopka{text-align:center}
+.status{font-size:12px;color:var(--s);min-height:15px}.status.ok{color:var(--z)}.status.blad{color:var(--c)}.status.czeka{color:#b26a00}
+form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4px;font-size:13px;color:var(--s)}form.log input{width:100%}
+.kropka{width:10px;height:10px;border-radius:50%;background:#7b8794;display:inline-block;margin-right:6px;vertical-align:baseline}
+.kropka.on{background:#3fb950}.kropka.off{background:#ff6b6b}
+.ukryj{display:none}
+</style>
+</head>
+<body>
+<header>
+  <div><span id="kropka" class="kropka" title="stan sterownika"></span><b>Sterownik AC/LP</b> <span id="wersja">panel zdalny</span></div>
+  <div class="hz"><span id="hz">łączenie…</span> <a id="wyloguj" class="ukryj" style="color:#a9b4c2;margin-left:10px" href="#">wyloguj</a></div>
+</header>
+<main>
+  <section id="logowanie" class="karta">
+    <h3>Logowanie do brokera</h3>
+    <form class="log" id="formLog">
+      <label>Broker <input id="fHost" value="mf1482d8.aka.eu-central-1.emqxsl.com" required></label>
+      <label>Użytkownik <input id="fUser" value="panel" autocomplete="username" required></label>
+      <label>Hasło <input id="fPass" type="password" autocomplete="current-password" required></label>
+      <label style="display:flex;gap:6px;align-items:center;color:var(--t)"><input id="fPam" type="checkbox" style="width:auto"> zapamiętaj na tym urządzeniu</label>
+      <button type="submit" style="margin:0">Połącz</button>
+      <div id="logStatus" class="status"></div>
+    </form>
+  </section>
+  <div id="panel" class="ukryj">
+    <div class="kafle" id="kafle"><div class="op">Czekam na dane ze sterownika…</div></div>
+    <nav id="nav"></nav>
+    <section class="karta" id="sekcja"></section>
+    <p class="op stopka">Panel zdalny przez broker MQTT. Wykresy i statystyki są dostępne na stronie sterownika w sieci lokalnej.</p>
+  </div>
+</main>
+<script>
+const T_STAN='aclp/esp/stan',T_OPIS='aclp/esp/opis',T_ONLINE='aclp/esp/online',T_ACK='aclp/esp/ack',T_SET='aclp/cmd/set';
+const $=id=>document.getElementById(id);
+let klient=null,opis=null,stan={},ostStan=0,online=null,nrKom=Date.now()%100000,oczek={};
+let sek=(()=>{try{return localStorage.getItem('aclp_sek')||'reczny'}catch(e){return 'reczny'}})();
+
+// sekcje jak na stronie sterownika; klucze nastaw/akcji z opisu publikowanego przez sterownik
+const SEK=[
+  {id:'ac',n:'AC (sieć)',k:['acmin','acrano','acstop','pelne']},
+  {id:'lp',n:'LP (odbiorniki opcjonalne)',k:['lpczas']},
+  {id:'reczny',n:'Sterowanie ręczne',k:['sac','slp']},
+  {id:'zegar',n:'Zegar',k:['blad']},
+  {id:'prog',n:'Prognoza PV',k:['prog']},
+  {id:'inne',n:'Inne',k:[]}
+];
+// pełne opisy nastaw (jak na stronie sterownika)
+const OPIS={
+  acmin:'Napięcie awaryjne. Gdy napięcie akumulatora utrzymuje się na tym poziomie lub niżej przez 5 minut, sieć AC zostaje dołączona także w drogiej strefie (szczyt), żeby nie rozładować akumulatora.',
+  acrano:'Minimalne napięcie akumulatora na koniec taniej strefy nocnej (ok. 06:00). Dolna granica celu nocnego ładowania z sieci - przy niskim zaufaniu do PV nocne ładowanie podnosi akumulator co najmniej do tego poziomu.',
+  acstop:'Napięcie, przy którym ładowanie akumulatora z sieci AC jest przerywane (górna granica; zabezpieczenie na wypadek fazy bulk falownika 28,2 V).',
+  pelne:'Co ile dób wykonać nocą pełne ładowanie z sieci - do napięcia float i zaniku prądu ładowania (kotwica licznika Ah, kalibruje licznik). 0 = wyłączone. Działa tylko z łącznością z falownikiem.',
+  lpczas:'Minimalny czas pracy obwodu LP (pompa drenażowa, ładowanie akumulatora rozruchowego, grzejnik) w ciągu doby LP liczonej od 13:00 (początek taniej strefy dziennej). 0 = tylko automatycznie przy nadwyżce PV, 24 = LP załączony stale. Zimą (niskie zaufanie do PV) wymuszony LP pracuje przy dołączonej sieci w taniej strefie, latem także bez sieci.',
+  blad:'Różnica między zegarem licznika energii Tauron a czasem rzeczywistym [min]; dodatnia = licznik się spieszy. Przesuwa granice stref taryfy G12 (22:00-06:00 i 13:00-15:00) tak, jak widzi je licznik.',
+  sac:'Wymuszenie stanu sieci AC niezależnie od automatyki. Wraca do trybu automatycznego samoczynnie po czasie podanym w nazwie.',
+  slp:'Wymuszenie stanu obwodu LP niezależnie od automatyki. Wraca do trybu automatycznego samoczynnie po czasie podanym w nazwie.'
+};
+// pola stanu pokazywane w kafelkach i pasku (reszta -> sekcja "Inne")
+const POLA_ZNANE=['ubat','soc','socz','ibat','trend','ac','acdol','usiec','lp','lpzal','lpmin','pvw','pvdz','pvwcz','pvmies','pvbrak',
+  'pogdz','progdz','pogj','progj','zauf','zaufz','fal','zegar'];
+
+function zapisane(){try{return JSON.parse(localStorage.getItem('aclp_login')||'null')}catch(e){return null}}
+function zapamietaj(d){try{d?localStorage.setItem('aclp_login',JSON.stringify(d)):localStorage.removeItem('aclp_login')}catch(e){}}
+function esc(t){return String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function num(v){return typeof v==='number'&&isFinite(v)}
+function f(v,d,j){return num(v)?v.toFixed(d)+(j?' '+j:''):'-'}
+
+function polacz(host,user,pass,pam){
+  $('logStatus').className='status czeka';$('logStatus').textContent='Łączenie…';
+  if(klient){klient.end(true);klient=null}
+  klient=mqtt.connect('wss://'+host+':8084/mqtt',{username:user,password:pass,
+    clientId:'aclp-panel-'+Math.random().toString(16).slice(2,10),clean:true,reconnectPeriod:5000,connectTimeout:10000,keepalive:60});
+  let pierwsze=true;
+  klient.on('connect',()=>{
+    if(pierwsze&&pam)zapamietaj({host,user,pass});pierwsze=false;
+    $('logowanie').classList.add('ukryj');$('panel').classList.remove('ukryj');$('wyloguj').classList.remove('ukryj');
+    klient.subscribe(['aclp/esp/#'],{qos:1});pasek();
+  });
+  klient.on('error',e=>{
+    const m=String(e&&e.message||e),auth=/auth|Not authorized|Bad user/i.test(m);
+    $('logStatus').className='status blad';$('logStatus').textContent=auth?'Błędny użytkownik lub hasło.':'Błąd: '+m;
+    if(auth){klient.end(true);klient=null;logowanie()}
+  });
+  klient.on('offline',pasek);
+  klient.on('message',(t,b)=>{
+    const s=b.toString();
+    if(t===T_ONLINE){online=(s==='1');pasek();return}
+    let j;try{j=JSON.parse(s)}catch(e){return}
+    if(t===T_OPIS){opis=j;$('wersja').textContent='v'+(j.wersja||'?')+' · panel zdalny';nawigacja();sekcja();kafle()}
+    else if(t===T_STAN){stan=j;ostStan=Date.now();kafle();wartosci();pasek()}
+    else if(t===T_ACK)potwierdzenie(j);
+  });
+}
+function logowanie(){$('panel').classList.add('ukryj');$('logowanie').classList.remove('ukryj');$('wyloguj').classList.add('ukryj')}
+
+// pasek statusu (jak na stronie sterownika) + kropka: sterownik online/offline
+function pasek(){
+  const k=$('kropka');k.className='kropka'+(online===true?' on':online===false?' off':'');
+  k.title=online===true?'sterownik online':online===false?'sterownik offline':'brak informacji';
+  if(!klient){$('hz').textContent='';return}
+  if(!klient||!klient.connected){$('hz').textContent='brak połączenia z brokerem - ponawiam…';return}
+  if(online===false){$('hz').innerHTML='<b style="color:#ff8a80">sterownik offline</b>'+(ostStan?' · ostatnie dane '+wiek():'');return}
+  if(!ostStan){$('hz').textContent='czekam na dane ze sterownika…';return}
+  let p=[];
+  if(stan.zegar)p.push(esc(stan.zegar));
+  if(num(stan._up)){const u=stan._up;p.push('praca '+Math.floor(u/86400)+' d '+Math.floor(u%86400/3600)+' h '+String(Math.floor(u%3600/60)).padStart(2,'0')+' min')}
+  if(num(stan._rssi))p.push('WiFi '+stan._rssi+' dBm');
+  if(stan.fal)p.push(/^brak/.test(stan.fal)?'<b style="color:#ff8a80">falownik: '+esc(stan.fal)+'</b>':'falownik: '+esc(stan.fal));
+  const s=(Date.now()-ostStan)/1000;
+  p.push(s<30?'dane aktualne':'<b style="color:#ffcc80">dane sprzed '+wiek()+'</b>');
+  $('hz').innerHTML=p.join(' &middot; ');
+}
+function wiek(){const s=Math.round((Date.now()-ostStan)/1000);return s<120?s+' s':Math.round(s/60)+' min'}
+
+function kafel(t,kl,d,m,cel){return `<a class="kafel ${kl}"${cel?` data-sek="${cel}"`:' style="cursor:default"'}><h5>${t}</h5><div class="d">${d}</div><div class="m">${m}</div></a>`}
+function kafle(){
+  if(!ostStan)return;
+  const S=stan;let h='';
+  // akumulator
+  let soc=num(S.soc)?S.soc:null,m='';
+  if(soc!==null)m+=`<div class="pas"><i style="width:${soc}%;background:${soc<20?'#d62828':soc<50?'#e08a00':'#2a9d3a'}"></i></div>SoC <b>${soc} %</b>`+(S.socz?'<br>'+esc(S.socz):'');
+  if(num(S.ibat))m+='<br>'+(S.ibat>0?'ładowanie '+S.ibat.toFixed(0)+' A':S.ibat<0?'rozładowanie '+(-S.ibat).toFixed(0)+' A':'prąd 0 A');
+  if(num(S.trend))m+='<br>trend '+(S.trend>=0?'+':'')+S.trend+' mV/h';
+  h+=kafel('Akumulator','so',f(S.ubat,2,'V'),m);
+  // sieć AC
+  const dol=S.acdol!==undefined?S.acdol:/^dołączona/.test(S.ac||'');
+  m=dol?'sieć dołączona do falownika (przekaźnik wyłączony)':'sieć odłączona (przekaźnik załączony)';
+  m+=num(S.usiec)?'<br>napięcie na wejściu falownika: <b>'+S.usiec.toFixed(0)+' V</b>':'<br>napięcie nieznane (brak łączności z falownikiem)';
+  if(S.sac)m+=S.sac==1?'<br><b>wymuszone zdalnie</b>':'<br><b>odłączenie wymuszone zdalnie</b>';
+  h+=kafel('Sieć AC',dol?'ak':'',dol?'dołączona':'odłączona',m,'ac');
+  // LP
+  const zal=S.lpzal!==undefined?S.lpzal:/^załączony/.test(S.lp||'');
+  if(num(S.lpmin)&&S.lpmin<0)m='od restartu czas pracy w bieżącej dobie LP nie jest znany - wymuszanie wstrzymane do 13:00';
+  else if(num(S.lpmin)){m='czas pracy od 13:00: '+Math.floor(S.lpmin/60)+' h '+String(S.lpmin%60).padStart(2,'0')+' min';if(S.lpczas>0&&S.lpczas<24)m+=' z wymaganych '+S.lpczas+' h'}
+  else m='';
+  if(S.slp)m+='<br><b>wymuszone zdalnie</b>';
+  h+=kafel('LP (odbiorniki opcjonalne)',zal?'on':'',zal?'załączony':'wyłączony',m,'lp');
+  // produkcja PV
+  const brakFal=/^brak/.test(S.fal||'');
+  m='<table class="mt"><tr><td>Dzisiaj</td><td>'+f(S.pvdz,2,'kWh')+'</td></tr><tr><td>Wczoraj</td><td>'+f(S.pvwcz,2,'kWh')+'</td></tr><tr><td>B. miesiąc</td><td>'+f(S.pvmies,1,'kWh')+'</td></tr></table>';
+  if(num(S.pvbrak)&&S.pvbrak>0)m+='brak danych z '+S.pvbrak+' '+(S.pvbrak==1?'doby':'dób')+' miesiąca<br>';
+  m+=brakFal?'brak łączności z falownikiem':'doba wg zegara falownika';
+  h+=kafel('Produkcja PV','pv',num(S.pvw)?S.pvw.toFixed(0)+' W <small style="font-size:13px;font-weight:400;color:#5f6b7a">bieżąca</small>':'-',m);
+  // pogoda
+  m='';
+  [['Dziś',S.pogdz,S.progdz],['Jutro',S.pogj,S.progj]].forEach(x=>{
+    m+=`<div class="w"><b>${x[0]}:</b> ${esc(x[1]||'brak prognozy')}<br><span>${num(x[2])?'przewidywana produkcja '+x[2].toFixed(1)+' kWh':''}</span></div>`});
+  m+='<div class="m">zaufanie do PV '+(num(S.zauf)?S.zauf+'%':'-')+(S.zaufz?': '+esc(S.zaufz):'')+'</div>';
+  h+=`<a class="kafel ak" data-sek="prog"><h5>Pogoda</h5>${m}</a>`;
+  $('kafle').innerHTML=h;
+}
+$('kafle').onclick=e=>{const a=e.target.closest('[data-sek]');if(a)idz(a.dataset.sek)};
+
+function nawigacja(){
+  $('nav').innerHTML=SEK.filter(s=>s.id!=='inne'||inneMa()).map(s=>`<a class="${s.id===sek?'akt':'b'}" data-sek="${s.id}">${s.n}</a>`).join('');
+}
+$('nav').onclick=e=>{const a=e.target.closest('[data-sek]');if(a)idz(a.dataset.sek)};
+function idz(id){sek=id;try{localStorage.setItem('aclp_sek',id)}catch(e){}nawigacja();sekcja()}
+
+function wszystkieZnane(){return SEK.reduce((a,s)=>a.concat(s.k),[])}
+function inneNast(){const z=wszystkieZnane();return (opis.nastawy||[]).filter(p=>!z.includes(p.k))}
+function inneAkc(){const z=wszystkieZnane();return (opis.akcje||[]).filter(p=>!z.includes(p.k))}
+function innePola(){return (opis.stan||[]).filter(p=>!POLA_ZNANE.includes(p.k))}
+function inneMa(){return opis&&(inneNast().length||inneAkc().length||innePola().length)}
+function znajdz(k){return (opis.nastawy||[]).find(p=>p.k===k)||(opis.akcje||[]).find(p=>p.k===k)}
+
+function wierszNastawy(p){
+  const o=OPIS[p.k]?`<br><span class="op">${esc(OPIS[p.k])}</span>`:`<br><span class="op">zakres ${p.min}–${p.max} ${esc(p.j||'')}</span>`;
+  if(p.opcje){ // wybór: przyciski jak w "Sterowanie ręczne" na stronie sterownika
+    const b=p.opcje.map((t,i)=>`<a class="b" data-k="${p.k}" data-v="${i}" id="o_${p.k}_${i}">${esc(t)}</a>`).join('');
+    return `<tr><td><b>${esc(p.n)}</b>${o}<div class="status" id="s_${p.k}"></div><div style="margin-top:4px">${b}</div></td></tr>`;
+  }
+  return `<tr><td><b>${esc(p.n)}</b>${o}<div class="status" id="s_${p.k}"></div></td><td class="p"><input type="number" id="i_${p.k}" min="${p.min}" max="${p.max}" step="${p.krok}" inputmode="decimal"> ${esc(p.j||'')}<button data-u="${p.k}">Ustaw</button></td></tr>`;
+}
+function wierszAkcji(a){return `<tr><td><b>${esc(a.n)}</b><div class="status" id="s_${a.k}"></div></td><td class="p"><button data-a="${a.k}">Wykonaj</button></td></tr>`}
+
+function sekcja(){
+  if(!opis){$('sekcja').innerHTML='<p class="op">Czekam na opis ze sterownika…</p>';return}
+  const S=SEK.find(s=>s.id===sek)||SEK[2];
+  let h=`<h3>${S.n}</h3>`;
+  if(S.id==='reczny')h+='<p class="op">Wymuszenie ma pierwszeństwo przed automatyką sterownika (ale nie przed menu Ręczny otwartym na sterowniku).</p>';
+  if(S.id==='prog'){
+    h+=`<table><tr><td>Dziś</td><td id="p_dz"></td></tr><tr><td>Jutro</td><td id="p_j"></td></tr><tr><td>Zaufanie do PV</td><td id="p_z"></td></tr></table>`;
+    h+='<p class="op">Prognoza Open-Meteo.com (CC BY 4.0). Pozostałe ustawienia prognozy (lokalizacja, panele) są na stronie sterownika w sieci lokalnej.</p>';
+  }
+  let w='';
+  if(S.id==='inne'){
+    const pol=innePola();
+    if(pol.length){h+='<h4>Pozostałe dane</h4><table>'+pol.map(p=>`<tr><td>${esc(p.n)}</td><td id="w_${p.k}"></td></tr>`).join('')+'</table>'}
+    inneNast().forEach(p=>w+=wierszNastawy(p));inneAkc().forEach(a=>w+=wierszAkcji(a));
+  }else S.k.forEach(k=>{const p=znajdz(k);if(!p)return;w+=(opis.akcje||[]).includes(p)?wierszAkcji(p):wierszNastawy(p)});
+  if(w)h+='<table>'+w+'</table>';
+  $('sekcja').innerHTML=h;wartosci();
+}
+$('sekcja').onclick=e=>{
+  const t=e.target;
+  if(t.dataset.u){const p=znajdz(t.dataset.u);const i=$('i_'+p.k);const x=parseFloat(String(i.value).replace(',','.'));
+    if(isNaN(x)||x<p.min||x>p.max){status(p.k,'blad','Wartość poza zakresem '+p.min+'–'+p.max);return}
+    wyslij(p.k,x.toFixed(p.d??2))}
+  else if(t.dataset.a){const a=znajdz(t.dataset.a);if(confirm('Wykonać: '+a.n+'?'))wyslij(a.k,'1')}
+  else if(t.dataset.k!==undefined&&t.dataset.v!==undefined){e.preventDefault();wyslij(t.dataset.k,t.dataset.v)}
+};
+document.addEventListener('input',e=>{if(e.target.id&&e.target.id.startsWith('i_'))e.target.dataset.edyt='1'});
+
+function wartosci(){
+  if(!opis)return;
+  for(const p of opis.nastawy||[]){
+    if(p.opcje){p.opcje.forEach((_,i)=>{const a=$('o_'+p.k+'_'+i);if(a)a.className=(stan[p.k]==i)?'akt':'b'});continue}
+    const i=$('i_'+p.k);if(!i||document.activeElement===i||i.dataset.edyt)continue;
+    if(stan[p.k]!==undefined&&stan[p.k]!==null)i.value=Number(stan[p.k]).toFixed(p.d??2);
+  }
+  for(const p of opis.stan||[]){const w=$('w_'+p.k);if(!w)continue;const v=stan[p.k];
+    w.textContent=v===null||v===undefined?'-':typeof v==='number'?v.toFixed(p.d??2)+(p.j?' '+p.j:''):typeof v==='boolean'?(v?'tak':'nie'):String(v)}
+  if($('p_dz')){
+    $('p_dz').textContent=(stan.pogdz||'brak prognozy')+(num(stan.progdz)?', przewidywana produkcja '+stan.progdz.toFixed(1)+' kWh':'')+(num(stan.pvdz)?' (wyprodukowano '+stan.pvdz.toFixed(2)+' kWh)':'');
+    $('p_j').textContent=(stan.pogj||'brak prognozy')+(num(stan.progj)?', przewidywana produkcja '+stan.progj.toFixed(1)+' kWh':'');
+    $('p_z').textContent=(num(stan.zauf)?stan.zauf+'%':'-')+(stan.zaufz?' ('+stan.zaufz+')':'');
+  }
+}
+
+function wyslij(k,v){
+  if(!klient||!klient.connected){status(k,'blad','Brak połączenia z brokerem');return}
+  const id=++nrKom;
+  oczek[id]={k,t:setTimeout(()=>{delete oczek[id];status(k,'blad','Brak potwierdzenia (sterownik offline?)')},15000)};
+  klient.publish(T_SET,JSON.stringify({id,k,v}),{qos:1});
+  status(k,'czeka','Wysłano, czekam na potwierdzenie…');
+}
+function potwierdzenie(j){
+  const o=oczek[j.id];if(!o)return;clearTimeout(o.t);delete oczek[j.id];
+  const i=$('i_'+j.k);if(i)delete i.dataset.edyt;
+  status(j.k,j.ok?'ok':'blad',(j.ok?'✓ ':'✗ ')+(j.info||''));
+}
+function status(k,kl,t){const s=$('s_'+k);if(s){s.className='status '+kl;s.textContent=t}}
+
+setInterval(pasek,1000);
+$('formLog').onsubmit=e=>{e.preventDefault();polacz($('fHost').value.trim(),$('fUser').value.trim(),$('fPass').value,$('fPam').checked)};
+$('wyloguj').onclick=e=>{e.preventDefault();zapamietaj(null);if(klient)klient.end(true);klient=null;opis=null;stan={};ostStan=0;online=null;
+  $('fPass').value='';$('logStatus').textContent='';$('hz').textContent='';logowanie();pasek()};
+const d=zapisane();
+if(d){$('fHost').value=d.host;$('fUser').value=d.user;$('fPass').value=d.pass;$('fPam').checked=true;polacz(d.host,d.user,d.pass,true)}
+</script>
+</body>
+</html>
