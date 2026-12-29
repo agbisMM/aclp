@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sterownik AC/LP – panel zdalny</title>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+<!-- Panel zdalny (MQTT przez EMQX) w wyglądzie strony WWW sterownika (v3.21+): pasek statusu, kafelki, sekcje w kartach.
+     Klucze pól znane panelowi są pokazane w kafelkach i sekcjach; pola i nastawy, których panel nie zna, trafiają do
+     sekcji "Inne" (dodanie pola w sterowniku nie wymaga zmiany panelu). Protokół: ZDALNY_PROTOKOL.md. -->
+<style>
+:root{--t:#1d2530;--s:#5f6b7a;--l:#dfe4ea;--a:#1f6fd1;--z:#2a9d3a;--c:#d62828}*{box-sizing:border-box}
+body{margin:0;background:#eef1f5;color:var(--t);font:15px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+header{background:#1d2530;color:#fff;padding:10px 16px;display:flex;flex-wrap:wrap;gap:4px 18px;justify-content:space-between;align-items:baseline}
+header b{font-size:18px}header span,.hz{color:#a9b4c2;font-size:13px}
+main{max-width:1400px;}.us{scroll-margin-top:8px}.us+.us{border-top:1px solid #dde3ea;margin-top:16px;padding-top:4px}h2.lok{font-size:15px;margin:22px 0 4px;padding:6px 10px;background:#eef2f6;border-radius:6px}.ro{opacity:.85}.ro a{color:inherit;text-decoration:none;pointer-events:none}.ro input:disabled,.ro select:disabled{background:#f3f5f8;color:#555}main{margin:0 auto;padding:12px}
+.kafle{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:10px}
+.kafel{background:#fff;border:1px solid var(--l);border-top:4px solid #c9d1db;border-radius:10px;padding:9px 12px}
+.kafel h5{margin:0;font-size:11px;color:var(--s);text-transform:uppercase;letter-spacing:.05em}
+.kafel .d{font-size:23px;font-weight:600;margin:1px 0}.kafel .m{font-size:13px;color:var(--s)}
+.kafel.on{border-top-color:var(--z)}.kafel.ak{border-top-color:var(--a)}.kafel.pv{border-top-color:#e08a00}
+.kafel.al{border-top-color:var(--c)}.kafel.szer{grid-column:span 2}.kafel.so{border-top-color:#d62828}
+a.kafel{display:block;text-decoration:none;color:inherit;transition:box-shadow .15s;cursor:pointer}a.kafel:hover{box-shadow:0 3px 10px rgba(0,0,0,.12)}
+.kafel .w{font-size:15px;margin:4px 0}.kafel .w span{font-size:13px;color:var(--s)}
+table.mt{width:auto;margin:2px 0}table.mt td+td{font-weight:600}table.mt td{border:0;padding:1px 10px 1px 0;font-size:13px;color:var(--t)}
+.pas{height:6px;background:#e6e9ee;border-radius:3px;overflow:hidden;margin:3px 0}.pas i{display:block;height:100%}
+nav{display:flex;flex-wrap:wrap;gap:2px;margin:14px 0 2px}
+a.b,a.akt{display:inline-block;padding:6px 12px;margin:2px;border:1px solid var(--l);border-radius:8px;background:#fff;color:var(--t);text-decoration:none;font-size:14px;cursor:pointer}
+a.b:hover{border-color:var(--a);color:var(--a)}a.akt{background:var(--a);border-color:var(--a);color:#fff}
+.karta{background:#fff;border:1px solid var(--l);border-radius:10px;padding:2px 16px 12px;margin:12px 0}
+.karta h3{margin:12px 0 8px;font-size:18px}h4{margin:18px 0 6px}
+table{border-collapse:collapse;width:100%}td{padding:7px 8px;vertical-align:top;border-bottom:1px solid #eef1f4}td.p{white-space:nowrap}
+.op{color:var(--s);font-size:13px}.kom{background:#e6f4e6;border:1px solid #bfe0bf;border-radius:8px;padding:8px 12px}
+input,select{font:inherit;padding:5px 8px;border:1px solid #c3cbd5;border-radius:6px;background:#fff}
+input[type=number]{width:7em}input[type=checkbox]{padding:0}
+button{font:inherit;background:var(--a);color:#fff;border:0;border-radius:8px;padding:6px 14px;cursor:pointer;margin-left:6px}
+button:hover{background:#1858a8}a{color:var(--a)}.stopka{text-align:center}
+.status{font-size:12px;color:var(--s);min-height:15px}.status.ok{color:var(--z)}.status.blad{color:var(--c)}.status.czeka{color:#b26a00}
+form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4px;font-size:13px;color:var(--s)}form.log input{width:100%}
+.kropka{width:10px;height:10px;border-radius:50%;background:#7b8794;display:inline-block;margin-right:6px;vertical-align:baseline}
+.kropka.on{background:#3fb950}.kropka.off{background:#ff6b6b}
+.ukryj{display:none}
+</style>
+</head>
+<body>
+<header>
+  <div><span id="kropka" class="kropka" title="stan sterownika"></span><b>Sterownik AC/LP</b> <span id="wersja">panel zdalny</span></div>
+  <div class="hz"><span id="hz">łączenie…</span> <a id="wyloguj" class="ukryj" style="color:#a9b4c2;margin-left:10px" href="#">wyloguj</a></div>
+</header>
+<main>
+  <section id="logowanie" class="karta">
+    <h3>Logowanie do brokera</h3>
+    <form class="log" id="formLog">
+      <label>Broker <input id="fHost" value="mf1482d8.aka.eu-central-1.emqxsl.com" required></label>
+      <label>Użytkownik <input id="fUser" value="panel" autocomplete="username" required></label>
+      <label>Hasło <input id="fPass" type="password" autocomplete="current-password" required></label>
+      <label style="display:flex;gap:6px;align-items:center;color:var(--t)"><input id="fPam" type="checkbox" style="width:auto"> zapamiętaj na tym urządzeniu</label>
+      <button type="submit" style="margin:0">Połącz</button>
+      <div id="logStatus" class="status"></div>
+    </form>
+  </section>
+  <div id="panel" class="ukryj">
+    <div class="kafle" id="kafle"><div class="op">Czekam na dane ze sterownika…</div></div>
+    <nav id="nav"></nav>
+    <section class="karta" id="sekcja"></section>
+    <section class="karta ukryj" id="sWyk"><h3>Wykresy</h3><div id="ctl"></div><p id="inf" class="op">Wczytywanie...</p>
+      <p id="eksp" class="op">Pobierz dane (CSV, do Excela / Arkuszy): <button class="b" data-e="hist" disabled>historia (wybrany zakres)</button>
+      <button class="b" data-e="prog" disabled>prognoza godzinowa</button> <button class="b" data-e="dni" disabled>produkcja dobowa</button>
+      <button class="b" data-e="acd" disabled>energia z sieci dobowo</button> <button class="b" data-e="*" disabled>wszystkie</button></p>
+      <div style="position:relative"><canvas id="c"></canvas>
+      <div id="vl" style="position:absolute;top:0;width:1px;background:#d33;display:none;pointer-events:none"></div>
+      <div id="tp" style="position:absolute;display:none;background:rgba(255,255,255,.95);border:1px solid #888;border-radius:4px;padding:4px 8px;font-size:12px;pointer-events:none;white-space:nowrap"></div></div>
+      <p class="op">Oś pozioma: czas. Żółte tło: tania strefa taryfy G12. Czerwona przerywana linia: teraz; szare tło po prawej: prognoza.
+      Najedź na wykres (albo dotknij), żeby zobaczyć wartości. Dane pobierane ze sterownika przez broker przy otwarciu wykresów,
+      przy zmianie zakresu i co 5 min (ok. 20-120 kB, zależnie od zakresu).
+      Przyciski „Pobierz dane” zapisują to, co jest właśnie wczytane (historia - zakres wybrany wyżej, np. 7 dni; dane dobowe - 14/30/90 dni);
+      bez dodatkowego transferu przez broker. Przy „wszystkie” przeglądarka może zapytać o zgodę na pobranie kilku plików.</p></section>
+    <section class="karta ukryj" id="sAkt"><h3>Aktualizacja programu</h3>
+      <div id="strefa" style="border:2px dashed #9fb3c8;border-radius:10px;padding:26px;text-align:center;color:#5f6b7a;cursor:pointer">
+        Upuść tutaj plik <b>.bin</b> (Arduino IDE: Szkic &rarr; Eksportuj skompilowany plik binarny) albo nowy <b>panel_zdalny.html</b>,
+        albo kliknij, żeby wybrać
+        <input type="file" id="plik" accept=".bin,.html" style="display:none"></div>
+      <p id="plikInfo" class="op"></p>
+      <p><button id="aktBtn" style="margin:0" disabled>Wyślij na GitHub i aktualizuj</button></p>
+      <div id="aktLog" class="op"></div>
+      <h4>Ustawienia GitHub (zapamiętane tylko w tej przeglądarce)</h4>
+      <table><tr><td>Repozytorium</td><td><input id="ghRepo" size="30"></td></tr>
+      <tr><td>Gałąź</td><td><input id="ghGal" size="12"></td></tr>
+      <tr><td>Katalog plików</td><td><input id="ghKat" size="12"></td></tr>
+      <tr><td>Token (fine-grained, tylko „Contents: Read and write” dla tego repozytorium)</td><td><input id="ghTok" type="password" size="30" autocomplete="off"></td></tr></table>
+      <p class="op">Sterownik pobiera plik spod adresu ustawionego na jego stronie lokalnej (sekcja WiFi), domyślnie
+      <code>https://raw.githubusercontent.com/agbismm/aclp/main/fw/</code> - musi odpowiadać repozytorium, gałęzi i katalogowi powyżej.
+      Suma SHA-256 liczona jest tutaj i wysyłana ze zleceniem - sterownik odrzuci plik o innej sumie. Po wgraniu sterownik
+      restartuje się; nowa wersja musi połączyć się z brokerem w ciągu 10 min, inaczej sterownik wraca do poprzedniej.
+      Podczas pobierania (ok. 30-60 s) przekaźniki zostają w obecnym stanie.</p></section>
+
+    <p class="op stopka">Panel zdalny przez broker MQTT. Ustawienia WiFi, haseł, kalibracji i lokalizacji można zmieniać tylko na stronie sterownika w sieci lokalnej.</p>
+  </div>
+</main>
+<script>
+const T_STAN='aclp/esp/stan',T_OPIS='aclp/esp/opis',T_ONLINE='aclp/esp/online',T_ACK='aclp/esp/ack',T_SET='aclp/cmd/set';
+const $=id=>document.getElementById(id);
+let klient=null,opis=null,stan={},ostStan=0,online=null,nrKom=Date.now()%100000,oczek={};
+let sek='wyk';  // v3.27: wykresy - zakładka domyślna
+
+// sekcje jak na stronie sterownika; klucze nastaw/akcji z opisu publikowanego przez sterownik
+// v3.27: jak na stronie sterownika - Wykresy, Ustawienia (jedna strona z sekcjami), Sterowanie ręczne, Statystyki
+const UST=[
+  {id:'ac',n:'AC (sieć)',k:['acmin','acrano','acstop','pelne']},
+  {id:'lp',n:'LP (odbiorniki opcjonalne)',k:['lpczas']},
+  {id:'zegar',n:'Zegar',k:['blad']},
+  {id:'aku',n:'Akumulator',k:['akuah']}
+];
+const SEK=[
+  {id:'wyk',n:'Wykresy',k:['wyk']},
+  {id:'ust',n:'Ustawienia',k:UST.reduce((a,u)=>a.concat(u.k),['prog'])},
+  {id:'reczny',n:'Sterowanie ręczne',k:['sac','slp']},
+  {id:'stat',n:'Statystyki',k:[]},
+  {id:'akt',n:'Aktualizacja',k:['ota']},
+  {id:'inne',n:'Inne',k:[]}
+];
+// pełne opisy nastaw (jak na stronie sterownika)
+const OPIS={
+  acmin:'Napięcie awaryjne. Gdy napięcie akumulatora utrzymuje się na tym poziomie lub niżej przez 5 minut, sieć AC zostaje dołączona także w drogiej strefie (szczyt), żeby nie rozładować akumulatora.',
+  acrano:'Minimalne napięcie akumulatora na koniec taniej strefy nocnej (ok. 06:00). Dolna granica celu nocnego ładowania z sieci - przy niskim zaufaniu do PV nocne ładowanie podnosi akumulator co najmniej do tego poziomu.',
+  acstop:'Napięcie, przy którym ładowanie akumulatora z sieci AC jest przerywane (górna granica; zabezpieczenie na wypadek fazy bulk falownika 28,2 V).',
+  pelne:'Co ile dób wykonać nocą pełne ładowanie z sieci - do napięcia float i zaniku prądu ładowania (kotwica licznika Ah, kalibruje licznik). 0 = wyłączone. Działa tylko z łącznością z falownikiem.',
+  lpczas:'Minimalny czas pracy obwodu LP (pompa drenażowa, ładowanie akumulatora rozruchowego, grzejnik) w ciągu doby LP liczonej od 13:00 (początek taniej strefy dziennej). 0 = tylko automatycznie przy nadwyżce PV, 24 = LP załączony stale. Zimą (niskie zaufanie do PV) wymuszony LP pracuje przy dołączonej sieci w taniej strefie, latem także bez sieci.',
+  blad:'Różnica między zegarem licznika energii Tauron a czasem rzeczywistym [min]; dodatnia = licznik się spieszy. Przesuwa granice stref taryfy G12 (22:00-06:00 i 13:00-15:00) tak, jak widzi je licznik.',
+  sac:'Wymuszenie stanu sieci AC niezależnie od automatyki. Wraca do trybu automatycznego samoczynnie po czasie podanym w nazwie.',
+  akuah:'Pojemność znamionowa (albo zmierzona) akumulatora. Używana przez licznik Ah (SoC z prądu falownika), kotwicę „pusty” i czas „pozostało” na kafelku. Po zmianie SoC licznika zostaje zachowany.',
+  slp:'Wymuszenie stanu obwodu LP niezależnie od automatyki. Wraca do trybu automatycznego samoczynnie po czasie podanym w nazwie.'
+};
+// pola stanu pokazywane w kafelkach i pasku (reszta -> sekcja "Inne")
+const POLA_ZNANE=['akuah','isr','pbat','bpoz','bkier','zegfal','ubat','soc','socz','ibat','trend','ac','acdol','usiec','lp','lpzal','lpmin','pvw','pvdz','pvwcz','pvmies','pvbrak',
+  'pogdz','progdz','pogj','progj','zauf','zaufz','fal','zegar',
+  'acw','achz','acdzt','acdzd','acwczt','acwczd','acmt','acmd','acbrak','otatest','pbat','bpoz','bkier','zegfal'];
+
+function zapisane(){try{return JSON.parse(localStorage.getItem('aclp_login')||'null')}catch(e){return null}}
+function zapamietaj(d){try{d?localStorage.setItem('aclp_login',JSON.stringify(d)):localStorage.removeItem('aclp_login')}catch(e){}}
+function esc(t){return String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function num(v){return typeof v==='number'&&isFinite(v)}
+function f(v,d,j){return num(v)?v.toFixed(d)+(j?' '+j:''):'-'}
+
+function polacz(host,user,pass,pam){
+  $('logStatus').className='status czeka';$('logStatus').textContent='Łączenie…';
+  if(klient){klient.end(true);klient=null}
+  klient=mqtt.connect('wss://'+host+':8084/mqtt',{username:user,password:pass,
+    clientId:'aclp-panel-'+Math.random().toString(16).slice(2,10),clean:true,reconnectPeriod:5000,connectTimeout:10000,keepalive:60});
+  let pierwsze=true;
+  klient.on('connect',()=>{
+    if(pierwsze&&pam)zapamietaj({host,user,pass});pierwsze=false;
+    $('logowanie').classList.add('ukryj');$('panel').classList.remove('ukryj');$('wyloguj').classList.remove('ukryj');
+    klient.subscribe(['aclp/esp/#'],{qos:1});pasek();sygnal();
+  });
+  klient.on('error',e=>{
+    const m=String(e&&e.message||e),auth=/auth|Not authorized|Bad user/i.test(m);
+    $('logStatus').className='status blad';$('logStatus').textContent=auth?'Błędny użytkownik lub hasło.':'Błąd: '+m;
+    if(auth){klient.end(true);klient=null;logowanie()}
+  });
+  klient.on('offline',pasek);
+  klient.on('message',(t,b)=>{
+    const s=b.toString();
+    if(t===T_ONLINE){online=(s==='1');pasek();return}
+    if(t==='aclp/esp/wyk'){wykPorcja(s);return}
+    if(t==='aclp/esp/ota'){try{otaKomunikat(JSON.parse(s))}catch(e){}return}
+    let j;try{j=JSON.parse(s)}catch(e){return}
+    if(t===T_OPIS){opis=j;$('wersja').textContent='v'+(j.wersja||'?')+' · panel zdalny';nawigacja();sekcja();kafle()}
+    else if(t===T_STAN){stan=j;ostStan=Date.now();kafle();wartosci();pasek()}
+    else if(t===T_ACK)potwierdzenie(j);
+  });
+}
+// sygnał "panel otwarty" (sterownik wysyła wtedy stan co 10 s, inaczej co 60 s)
+function sygnal(){if(klient&&klient.connected&&!document.hidden)klient.publish('aclp/cmd/panel','1',{qos:0})}
+setInterval(sygnal,30000);document.addEventListener('visibilitychange',sygnal);
+function logowanie(){$('panel').classList.add('ukryj');$('logowanie').classList.remove('ukryj');$('wyloguj').classList.add('ukryj')}
+
+// pasek statusu (jak na stronie sterownika) + kropka: sterownik online/offline
+function pasek(){
+  const k=$('kropka');k.className='kropka'+(online===true?' on':online===false?' off':'');
+  k.title=online===true?'sterownik online':online===false?'sterownik offline':'brak informacji';
+  if(!klient){$('hz').textContent='';return}
+  if(!klient||!klient.connected){$('hz').textContent='brak połączenia z brokerem - ponawiam…';return}
+  if(online===false){$('hz').innerHTML='<b style="color:#ff8a80">sterownik offline</b>'+(ostStan?' · ostatnie dane '+wiek():'');return}
+  if(!ostStan){$('hz').textContent='czekam na dane ze sterownika…';return}
+  let p=[];
+  if(stan.zegar)p.push(esc(stan.zegar));
+  if(num(stan._up)){const u=stan._up;p.push('uptime '+Math.floor(u/86400)+' d '+Math.floor(u%86400/3600)+' h '+String(Math.floor(u%3600/60)).padStart(2,'0')+' min')}
+  if(num(stan._rssi))p.push('WiFi '+stan._rssi+' dBm');
+  if(stan.zegfal)p.push('<b style="color:#ffcc80">zegar falownika '+esc(stan.zegfal)+'</b>');
+  if(stan.fal)p.push(/^brak/.test(stan.fal)?'<b style="color:#ff8a80">falownik: '+esc(stan.fal)+'</b>':'falownik: '+esc(stan.fal));
+  const s=(Date.now()-ostStan)/1000;
+  p.push(s<30?'dane aktualne':'<b style="color:#ffcc80">dane sprzed '+wiek()+'</b>');
+  $('hz').innerHTML=p.join(' &middot; ');
+}
+function wiek(){const s=Math.round((Date.now()-ostStan)/1000);return s<120?s+' s':Math.round(s/60)+' min'}
+
+function kafel(t,kl,d,m,cel){return `<a class="kafel ${kl}"${cel?` data-sek="${cel}"`:' style="cursor:default"'}><h5>${t}</h5><div class="d">${d}</div><div class="m">${m}</div></a>`}
+let progMsg=null;  // v3.27: wynik odświeżenia prognozy (kafelek Pogoda)
+function kafle(){
+  if(!ostStan)return;
+  const S=stan;let h='';
+  // akumulator
+  let soc=num(S.soc)?S.soc:null,m='';
+  if(soc!==null)m+=`<div class="pas"><i style="width:${soc}%;background:${soc<20?'#d62828':soc<50?'#e08a00':'#2a9d3a'}"></i></div>SoC <b>${soc} %</b>`+(S.socz?' '+esc(S.socz).replace(' - ','<br>(')+(/ - /.test(S.socz)?')':''):'');
+  const zn=(v,d)=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(d);
+  if(num(S.ibat)&&!/^brak/.test(S.fal||'')){m+='<br>prąd <b>'+zn(S.ibat,0)+' A</b>'+(num(S.pbat)?', moc <b>'+zn(S.pbat,1).replace('.',',')+' W</b>':'');
+    if(num(S.bpoz)&&S.bkier)m+='<br>pozostało: <b>'+(S.bpoz>99?'&gt; 99':S.bpoz.toFixed(1).replace('.',','))+' h</b> '+(S.bkier>0?'ładowania':'rozładowania')+(num(S.isr)?' (średnio '+Math.abs(S.isr).toFixed(1).replace('.',',')+' A)':'')}
+  const kier=num(S.bkier)?S.bkier:0;
+  h+=kafel('Akumulator','so',f(S.ubat,2,'V')+(kier>0?' <span style="color:#2a9d3a" title="ładowanie">↑</span>':kier<0?' <span style="color:#d62828" title="rozładowanie">↓</span>':''),m,'ust:aku');
+  // sieć AC: stan, pobór z podziałem na strefy, napięcie i częstotliwość
+  const dol=S.acdol!==undefined?S.acdol:/^dołączona/.test(S.ac||'');
+  const kw=v=>num(v)?v.toFixed(2):'-',su=(a,b)=>num(a)&&num(b)?(a+b).toFixed(2):'-';
+  const brakF=/^brak/.test(S.fal||'');
+  m=(dol?'sieć AC dołączona do falownika':'sieć AC odłączona od falownika')+(dol&&!brakF&&num(S.usiec)&&S.usiec<5?' (brak napięcia sieci)':'')+(S.sac?' <b>(wymuszone zdalnie)</b>':'')+
+    '<br>'+(dol?'przekaźnik wyłączony':'przekaźnik załączony')+'<br>Energia pobrana:'+
+    '<table class="mt"><tr><td></td><td>tania</td><td>droga</td><td>razem</td></tr>'+
+    [['Dzisiaj',S.acdzt,S.acdzd],['Wczoraj',S.acwczt,S.acwczd],['B. miesiąc',S.acmt,S.acmd]].map(r=>`<tr><td>${r[0]}</td><td>${kw(r[1])}</td><td>${kw(r[2])}</td><td>${su(r[1],r[2])}</td></tr>`).join('')+'</table>';
+  if(num(S.acbrak)&&S.acbrak>0)m+='brak danych z '+S.acbrak+' '+(S.acbrak==1?'doby':'dób')+' miesiąca';
+  h+=kafel('Sieć AC',dol?'ak szer':'szer',!brakF&&num(S.usiec)?S.usiec.toFixed(0)+' V, '+(num(S.achz)?S.achz.toFixed(1):'0.0')+' Hz, '+(num(S.acw)?S.acw.toFixed(0):'0')+' W':'brak danych z falownika',m,'ust:ac');
+  // LP
+  const zal=S.lpzal!==undefined?S.lpzal:/^załączony/.test(S.lp||'');
+  if(num(S.lpmin)&&S.lpmin<0)m='od restartu czas pracy w bieżącej dobie LP nie jest znany - wymuszanie wstrzymane do 13:00';
+  else if(num(S.lpmin)){m='czas pracy od 13:00: <b>'+Math.floor(S.lpmin/60)+' h '+String(S.lpmin%60).padStart(2,'0')+' min</b>';if(S.lpczas>0&&S.lpczas<24)m+=' z wymaganych <b>'+S.lpczas+' h</b>'}
+  else m='';
+  if(S.slp)m+='<br><b>wymuszone zdalnie</b>';
+  h+=kafel('LP (odbiorniki opcjonalne)',zal?'on':'',zal?'załączony':'wyłączony',m,'ust:lp');
+  // produkcja PV
+  const brakFal=/^brak/.test(S.fal||'');
+  m='<table class="mt"><tr><td>Dzisiaj</td><td>'+f(S.pvdz,2,'kWh')+'</td></tr><tr><td>Wczoraj</td><td>'+f(S.pvwcz,2,'kWh')+'</td></tr><tr><td>B. miesiąc</td><td>'+f(S.pvmies,1,'kWh')+'</td></tr></table>';
+  if(num(S.pvbrak)&&S.pvbrak>0)m+='brak danych z '+S.pvbrak+' '+(S.pvbrak==1?'doby':'dób')+' miesiąca<br>';
+  m+=brakFal?'brak łączności z falownikiem':'doba wg zegara falownika';
+  if(S.otatest)m+='<br><b>wersja programu na próbę</b>';
+  h+=kafel('Produkcja PV','pv',num(S.pvw)?S.pvw.toFixed(0)+' W <small style="font-size:13px;font-weight:400;color:#5f6b7a">bieżąca</small>':'-',m,'wyk');
+  // pogoda
+  m='';
+  [['Dziś',S.pogdz,S.progdz],['Jutro',S.pogj,S.progj]].forEach(x=>{
+    m+=`<div class="w"><b>${x[0]}:</b> ${esc(x[1]||'brak prognozy')}<br><span>${num(x[2])?'przewidywana produkcja <b>'+x[2].toFixed(1)+' kWh</b>':''}</span></div>`});
+  m+='<div class="m">zaufanie do PV <b>'+(num(S.zauf)?S.zauf+'%':'-')+'</b>'+(S.zaufz?': '+esc(S.zaufz):'')+'</div>';
+  if(progMsg)m+=`<div class="status ${progMsg[0]}">${esc(progMsg[1])}</div>`;
+  h+=`<a class="kafel ak" data-prog="1" title="kliknij, żeby pobrać prognozę teraz"><h5>Pogoda</h5>${m}</a>`;
+  $('kafle').innerHTML=h;
+}
+$('kafle').onclick=e=>{
+  if(e.target.closest('[data-prog]')){wyslij('prog','1');return}
+  const a=e.target.closest('[data-sek]');if(!a)return;const p=a.dataset.sek.split(':');idz(p[0],p[1])};
+
+function nawigacja(){
+  $('nav').innerHTML=SEK.filter(s=>s.id!=='inne'||inneMa()).map(s=>`<a class="${s.id===sek?'akt':'b'}" data-sek="${s.id}">${s.n}</a>`).join('');
+}
+$('nav').onclick=e=>{const a=e.target.closest('[data-sek]');if(a)idz(a.dataset.sek)};
+function idz(id,cel){sek=id;nawigacja();sekcja();
+  if(cel){const el=$('u_'+cel);if(el)setTimeout(()=>el.scrollIntoView({behavior:'smooth'}),30)}else window.scrollTo({top:$('nav').offsetTop-8})}
+
+function wszystkieZnane(){return SEK.reduce((a,s)=>a.concat(s.k),[])}
+function inneNast(){const z=wszystkieZnane();return (opis.nastawy||[]).filter(p=>!z.includes(p.k))}
+function inneAkc(){const z=wszystkieZnane();return (opis.akcje||[]).filter(p=>!z.includes(p.k))}
+function innePola(){return (opis.stan||[]).filter(p=>!POLA_ZNANE.includes(p.k))}
+function inneMa(){return opis&&(inneNast().length||inneAkc().length||innePola().length)}
+function znajdz(k){return (opis.nastawy||[]).find(p=>p.k===k)||(opis.akcje||[]).find(p=>p.k===k)}
+
+function wierszNastawy(p){
+  const o=OPIS[p.k]?`<br><span class="op">${esc(OPIS[p.k])}</span>`:`<br><span class="op">zakres ${p.min}–${p.max} ${esc(p.j||'')}</span>`;
+  if(p.opcje){ // wybór: przyciski jak w "Sterowanie ręczne" na stronie sterownika
+    const b=p.opcje.map((t,i)=>`<a class="b" data-k="${p.k}" data-v="${i}" id="o_${p.k}_${i}">${esc(t)}</a>`).join('');
+    return `<tr><td><b>${esc(p.n)}</b>${o}<div class="status" id="s_${p.k}"></div><div style="margin-top:4px">${b}</div></td></tr>`;
+  }
+  return `<tr><td><b>${esc(p.n)}</b>${o}<div class="status" id="s_${p.k}"></div></td><td class="p"><input type="number" id="i_${p.k}" min="${p.min}" max="${p.max}" step="${p.krok}" inputmode="decimal"> ${esc(p.j||'')}<button data-u="${p.k}">Ustaw</button></td></tr>`;
+}
+function wierszAkcji(a){return `<tr><td><b>${esc(a.n)}</b><div class="status" id="s_${a.k}"></div></td><td class="p"><button data-a="${a.k}">Wykonaj</button></td></tr>`}
+
+function sekcja(){
+  $('sWyk').classList.toggle('ukryj',sek!=='wyk');$('sAkt').classList.toggle('ukryj',sek!=='akt');
+  $('sekcja').classList.toggle('ukryj',sek==='wyk'||sek==='akt');
+  if(sek==='wyk'){wykStart();return}
+  if(sek==='akt'){aktStart();return}
+  if(!opis){$('sekcja').innerHTML='<p class="op">Czekam na opis ze sterownika…</p>';return}
+  const S=SEK.find(s=>s.id===sek)||SEK[2];
+  let h=`<h3>${S.n}</h3>`;
+  if(S.id==='reczny')h+='<p class="op">Wymuszenie ma pierwszeństwo przed automatyką sterownika (ale nie przed menu Ręczny otwartym na sterowniku).</p>';
+  if(S.id==='ust'){
+    let u='<p class="op">Wszystkie ustawienia na jednej stronie; kafelek przenosi do swojej sekcji. Kliknięcie kafelka Pogoda pobiera prognozę teraz.</p>';
+    UST.forEach(g=>{let w='';g.k.forEach(k=>{const p=znajdz(k);if(p)w+=wierszNastawy(p)});
+      u+=`<div class="us" id="u_${g.id}"><h3>${g.n}</h3>${w?'<table>'+w+'</table>':'<p class="op">Sterownik nie udostępnia tej nastawy (starsza wersja programu).</p>'}</div>`});
+    u+='<h2 class="lok">Tylko w sieci lokalnej (tu do odczytu) <button class="b" id="lokOdsw">Odśwież</button></h2><div id="lok" class="ro">'+(htmlOst.lok||'<p class="op">Wczytywanie…</p>')+'</div>';
+    $('sekcja').innerHTML=u;if(htmlOst.lok)tylkoOdczyt($('lok'));wartosci();if(!htmlOst.lok||Date.now()-htmlT.lok>60000)htmlPobierz('lok');return;
+  }
+  if(S.id==='stat'){
+    h+='<p class="op"><button class="b" id="statOdsw">Odśwież</button> <span id="statT"></span></p><div id="stat">'+(htmlOst.stat||'<p class="op">Wczytywanie…</p>')+'</div>';
+    $('sekcja').innerHTML=h;htmlPobierz('stat');return;
+  }
+  let w='';
+  if(S.id==='inne'){
+    const pol=innePola();
+    if(pol.length){h+='<h4>Pozostałe dane</h4><table>'+pol.map(p=>`<tr><td>${esc(p.n)}</td><td id="w_${p.k}"></td></tr>`).join('')+'</table>'}
+    inneNast().forEach(p=>w+=wierszNastawy(p));inneAkc().forEach(a=>w+=wierszAkcji(a));
+  }else S.k.forEach(k=>{const p=znajdz(k);if(!p)return;w+=(opis.akcje||[]).includes(p)?wierszAkcji(p):wierszNastawy(p)});
+  if(w)h+='<table>'+w+'</table>';
+  $('sekcja').innerHTML=h;wartosci();
+}
+$('sekcja').onclick=e=>{
+  const t=e.target;
+  if(t.id==='lokOdsw'){htmlPobierz('lok');return}
+  if(t.id==='statOdsw'){htmlPobierz('stat');return}
+  if(t.closest('.ro')){e.preventDefault();return}
+  if(t.dataset.u){const p=znajdz(t.dataset.u);const i=$('i_'+p.k);const x=parseFloat(String(i.value).replace(',','.'));
+    if(isNaN(x)||x<p.min||x>p.max){status(p.k,'blad','Wartość poza zakresem '+p.min+'–'+p.max);return}
+    wyslij(p.k,x.toFixed(p.d??2))}
+  else if(t.dataset.a){const a=znajdz(t.dataset.a);if(confirm('Wykonać: '+a.n+'?'))wyslij(a.k,'1')}
+  else if(t.dataset.k!==undefined&&t.dataset.v!==undefined){e.preventDefault();wyslij(t.dataset.k,t.dataset.v)}
+};
+document.addEventListener('input',e=>{if(e.target.id&&e.target.id.startsWith('i_'))e.target.dataset.edyt='1'});
+
+function wartosci(){
+  if(!opis)return;
+  for(const p of opis.nastawy||[]){
+    if(p.opcje){p.opcje.forEach((_,i)=>{const a=$('o_'+p.k+'_'+i);if(a)a.className=(stan[p.k]==i)?'akt':'b'});continue}
+    const i=$('i_'+p.k);if(!i||document.activeElement===i||i.dataset.edyt)continue;
+    if(stan[p.k]!==undefined&&stan[p.k]!==null)i.value=Number(stan[p.k]).toFixed(p.d??2);
+  }
+  for(const p of opis.stan||[]){const w=$('w_'+p.k);if(!w)continue;const v=stan[p.k];
+    w.textContent=v===null||v===undefined?'-':typeof v==='number'?v.toFixed(p.d??2)+(p.j?' '+p.j:''):typeof v==='boolean'?(v?'tak':'nie'):String(v)}
+  if($('p_dz')){
+    $('p_dz').textContent=(stan.pogdz||'brak prognozy')+(num(stan.progdz)?', przewidywana produkcja '+stan.progdz.toFixed(1)+' kWh':'')+(num(stan.pvdz)?' (wyprodukowano '+stan.pvdz.toFixed(2)+' kWh)':'');
+    $('p_j').textContent=(stan.pogj||'brak prognozy')+(num(stan.progj)?', przewidywana produkcja '+stan.progj.toFixed(1)+' kWh':'');
+    $('p_z').textContent=(num(stan.zauf)?stan.zauf+'%':'-')+(stan.zaufz?' ('+stan.zaufz+')':'');
+  }
+}
+
+function wyslij(k,v){
+  if(!klient||!klient.connected){status(k,'blad','Brak połączenia z brokerem');return}
+  const id=++nrKom;
+  oczek[id]={k,t:setTimeout(()=>{delete oczek[id];status(k,'blad','Brak potwierdzenia (sterownik offline?)')},15000)};
+  klient.publish(T_SET,JSON.stringify({id,k,v}),{qos:1});
+  status(k,'czeka','Wysłano, czekam na potwierdzenie…');
+}
+function potwierdzenie(j){
+  const o=oczek[j.id];if(!o)return;clearTimeout(o.t);delete oczek[j.id];
+  const i=$('i_'+j.k);if(i)delete i.dataset.edyt;
+  status(j.k,j.ok?'ok':'blad',(j.ok?'✓ ':'✗ ')+(j.info||''));
+  if(j.k==='ota'){aktLog('Sterownik: '+(j.info||''),j.ok?'ok':'blad');if(!j.ok)$('aktBtn').disabled=false}
+}
+function status(k,kl,t){const s=$('s_'+k);if(s){s.className='status '+kl;s.textContent=t}
+  if(k==='prog'){progMsg=[kl,'Prognoza: '+t.replace(/^[✓✗] /,'')];kafle()}}
+
+// ---------- wykresy: dane ze sterownika przez MQTT (komenda "wyk"), rysowanie tym samym kodem co strona lokalna ----------
+let wykJest=false,wykZbior=null,wykOst=null,wykOstH=0,wykOstT=null;
+window.WYK_ODSWIEZ=300000;
+window.WYK_POBIERZ=function(h){
+  if(sek!=='wyk'&&wykOst)return Promise.resolve(wykOst);
+  return new Promise((ok,zle)=>{
+    if(!klient||!klient.connected){zle(new Error('brak połączenia z brokerem'));return}
+    const nr=Math.floor(Math.random()*1e6);
+    wykZbior={nr,h,cz:{hist:[],prog:[],dni:[],acd:[]},kon:{},ok,zle,t:setTimeout(()=>{wykZbior=null;zle(new Error('brak odpowiedzi sterownika'))},40000)};
+    klient.publish(T_SET,JSON.stringify({id:++nrKom,k:'wyk',v:h+':'+nr}),{qos:1});
+  });
+};
+// ---------- v3.27: statystyki i ustawienia lokalne - HTML ze sterownika (komendy "stat", "lok", porcje na aclp/esp/wyk) ----------
+const htmlOst={},htmlT={},htmlZb={};
+function htmlPobierz(t){
+  if(!klient||!klient.connected)return;
+  const nr=Math.floor(Math.random()*1e6);htmlZb[t]={nr,cz:[],n:0};
+  klient.publish(T_SET,JSON.stringify({id:++nrKom,k:t,v:String(nr)}),{qos:1});
+  if(t==='stat'&&$('statT'))$('statT').textContent='pobieranie…';
+}
+function htmlPorcja(g,tresc){
+  const z=htmlZb[g.t];if(!z||z.nr!==g.r)return;z.cz[g.i]=tresc;if(g.k)z.n=g.i+1;
+  if(!z.n)return;for(let j=0;j<z.n;j++)if(z.cz[j]===undefined)return;
+  delete htmlZb[g.t];htmlOst[g.t]=z.cz.join('');htmlT[g.t]=Date.now();
+  const el=$(g.t);if(!el)return;el.innerHTML=htmlOst[g.t];
+  if(g.t==='lok')tylkoOdczyt(el);
+  if(g.t==='stat'&&$('statT'))$('statT').textContent='stan z '+new Date().toLocaleTimeString('pl-PL');
+}
+function tylkoOdczyt(el){  // ustawienia lokalne: bez edycji, bez odnośników, bez identyfikatorów (konflikt z panelem)
+  el.querySelectorAll('input,select,textarea,button').forEach(x=>{x.disabled=true});
+  el.querySelectorAll('input[type=submit]').forEach(x=>x.remove());
+  el.querySelectorAll('a').forEach(x=>{x.removeAttribute('href');x.removeAttribute('onclick')});
+  el.querySelectorAll('[id]').forEach(x=>x.removeAttribute('id'));
+  el.querySelectorAll('[onchange]').forEach(x=>x.removeAttribute('onchange'));
+  el.querySelectorAll('form').forEach(x=>x.addEventListener('submit',e=>e.preventDefault()));
+}
+function wykPorcja(s){
+  const i0=s.indexOf('\n');if(i0>0){let g0;try{g0=JSON.parse(s.slice(0,i0))}catch(e){}if(g0&&(g0.t==='stat'||g0.t==='lok')){htmlPorcja(g0,s.slice(i0+1));return}}
+  const z=wykZbior;if(!z)return;const i=s.indexOf('\n');if(i<0)return;
+  let g;try{g=JSON.parse(s.slice(0,i))}catch(e){return}
+  if(g.r!==z.nr||!z.cz[g.t])return;
+  z.cz[g.t][g.i]=s.slice(i+1);if(g.k)z.kon[g.t]=g.i+1;
+  for(const t of ['hist','prog','dni','acd']){const n=z.kon[t];if(!n)return;for(let j=0;j<n;j++)if(z.cz[t][j]===undefined)return}
+  clearTimeout(z.t);wykZbior=null;
+  wykOst=['hist','prog','dni','acd'].map(t=>z.cz[t].join(''));wykOstH=z.h;wykOstT=new Date();z.ok(wykOst);
+  document.querySelectorAll('#eksp button').forEach(b=>b.disabled=false);
+}
+function wykStart(){
+  if(!wykJest){wykJest=true;const e=document.createElement('script');e.textContent=WYK_KOD;document.body.appendChild(e)}
+  else if(window.WYK_LOAD)window.WYK_LOAD();
+}
+// ---------- eksport danych do CSV (v3.26): czas czytelny, jednostki przeliczone, separator ";" i przecinek dziesiętny ----------
+const EKSP_NAZWY={hist:'historia',prog:'prognoza',dni:'produkcja_dobowa',acd:'energia_z_sieci'};
+function eksportCsv(t){
+  const txt=wykOst[['hist','prog','dni','acd'].indexOf(t)]||'';const w=txt.trim().split('\n');if(w.length<1)return null;
+  const p2=n=>String(n).padStart(2,'0');
+  const nag=w[0].split(','),konw=nag.map(n=>{let m;
+    if(n==='t')return {n:'czas',f:v=>{const d=new Date(v*1000);return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+' '+p2(d.getHours())+':'+p2(d.getMinutes())},t:1};
+    if(n==='data')return {n:'data',f:v=>String(v).replace(/^(\d{4})(\d\d)(\d\d)$/,'$1-$2-$3')};
+    if(/_mV$/.test(n))return {n:n.replace(/_mV$/,'_V'),k:1000,d:3};
+    if(/_Wh$/.test(n))return {n:n.replace(/_Wh$/,'_kWh'),k:1000,d:3};
+    if((m=n.match(/^(.*)_0\.1(.*)$/)))return {n:m[1]+'_'+m[2],k:10,d:1};
+    if((m=n.match(/^(.*)_0\.01(.*)$/)))return {n:m[1]+'_'+m[2],k:100,d:2};
+    return {n};});
+  const wy=[konw.map(k=>k.t?'czas;unix':k.n).join(';')];
+  for(let i=1;i<w.length;i++){const p=w[i].split(',');
+    wy.push(p.map((v,j)=>{const k=konw[j]||{};if(v==='')return k.t?';':'';
+      if(k.t)return k.f(+v)+';'+v;if(k.f)return k.f(v);if(k.k)return (+v/k.k).toFixed(k.d).replace('.',',');return v}).join(';'))}
+  return '\ufeff'+wy.join('\r\n')+'\r\n';
+}
+function eksportZapisz(t){
+  const c=eksportCsv(t);if(!c)return;const d=wykOstT||new Date(),p2=n=>String(n).padStart(2,'0');
+  const nm='aclp_'+EKSP_NAZWY[t]+(t==='hist'?'_'+wykOstH+'h':'')+'_'+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+'_'+p2(d.getHours())+p2(d.getMinutes())+'.csv';
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/csv;charset=utf-8'}));a.download=nm;
+  document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
+}
+$('eksp').onclick=e=>{const b=e.target.closest('button[data-e]');if(!b||!wykOst)return;const t=b.dataset.e;
+  if(t==='*')['hist','prog','dni','acd'].forEach((x,i)=>setTimeout(()=>eksportZapisz(x),i*400));else eksportZapisz(t)};
+const WYK_KOD="var LS={};try{LS=window.localStorage||{}}catch(e){}\nvar H=+(LS.wh||48),ND=+(LS.wd||14),F=LS.wf!='0',D=[],P=[],PP=[],DN=[],DZ=[],DA=[],C=document.getElementById('c'),V=document.getElementById('vl'),TP=document.getElementById('tp');\nvar AZ=[],X0=0,X1=1,L=50,R=50,WX=1,CT=0,CH=1,PNL=[];\nvar PN=[\n['sl','Sieć i LP','{#1f6fd1|Napięcie sieci wg falownika [V]} (najniższe w 5 min; 0 = sieć odłączona); bez danych z falownika {#1f6fd1|niebieskie tło} = sieć dołączona; {#2a9d3a|pasek na dole = LP załączony}',120],\n['u','Akumulator','{#1f6fd1|Napięcie akumulatora [V]} (oś lewa) i {#d62828|stan naładowania SoC [%]} (oś prawa)',150],\n['p','Moc','{#e08a00|Moc PV [W]}, {#e08a00|prognoza PV (linia przerywana)} i {#888888|moc wyjściowa falownika [W]}',150],\n['i','Prąd akumulatora','{#7a3fb0|Prąd akumulatora [A]}: dodatni = ładowanie, ujemny = rozładowanie',110],\n['w','Pogoda','{#dd2222|Temperatura [°C]} (oś lewa), {#2b7bd6|opad śniegu [cm/h]} (słupki, oś prawa), {#7d8791|zachmurzenie [%]} (szare tło: 0% dół - 100% góra wykresu)',110],\n['s','Śnieg na panelach','{#2b7bd6|Warstwa śniegu na panelach [mm]} (model z historii i prognozy pogody)',80],\n['k','Zaufanie do PV','{#c07000|Zaufanie do PV - wypadkowe [%]}',70],\n['dz','Produkcja dobowa','{#e08a00|Energia PV z falownika [kWh]} i {#1f6fd1|prognoza z poprzedniego dnia} (przerywany kontur = prognoza z tego samego dnia, gdy wczorajszej brak). Dziś: produkcja do teraz; jutro: sama prognoza',150,1],\n['adz','Energia z sieci','Energia pobrana z sieci [kWh]: {#4a90d9|strefa tania} i {#1f4e99|strefa droga}; dziś: do teraz',150,1]];\nfunction on(id){return LS['wp'+id]!='0'}\nfunction ust(k,v){try{LS[k]=v}catch(e){}}\nfunction csv(t){var r=t.trim().split('\\n');r.shift();return r.map(function(l){return l.split(',').map(function(v){return v===''?null:+v})})}\nfunction ctl(){var s='<p>Zakres: ';[6,12,24,48,72,168].forEach(function(h){s+='<a class=\"'+(h==H?'akt':'b')+'\" data-h=\"'+h+'\" href=\"#\">'+(h==72?'3 doby':h==168?'7 dni':h+' h')+'<\/a>'});\ns+=' <label><input type=\"checkbox\" id=\"fut\"'+(F?' checked':'')+'> prognoza naprzód<\/label><\/p><p>Wykresy dobowe: ';[14,30,90].forEach(function(d){s+='<a class=\"'+(d==ND?'akt':'b')+'\" data-d=\"'+d+'\" href=\"#\">'+d+' dni<\/a>'});s+='<\/p><p>Wykresy: ';\nPN.forEach(function(p){s+='<label style=\"margin-right:12px;white-space:nowrap\"><input type=\"checkbox\" data-p=\"'+p[0]+'\"'+(on(p[0])?' checked':'')+'> '+p[1]+'<\/label> '});\ndocument.getElementById('ctl').innerHTML=s+'<\/p>'}\ndocument.getElementById('ctl').addEventListener('click',function(e){var a=e.target;if(a.dataset&&a.dataset.h){e.preventDefault();H=+a.dataset.h;ust('wh',H);ctl();load()}if(a.dataset&&a.dataset.d){e.preventDefault();ND=+a.dataset.d;ust('wd',ND);ctl();draw()}});\ndocument.getElementById('ctl').addEventListener('change',function(e){var a=e.target;if(a.id=='fut'){F=a.checked;ust('wf',F?'1':'0')}else if(a.dataset.p)ust('wp'+a.dataset.p,a.checked?'1':'0');draw()});\nfunction pobierz(){if(window.WYK_POBIERZ)return window.WYK_POBIERZ(H);var t=function(r){return r.text()};return Promise.all([fetch('/hist.csv?h='+H).then(t),fetch('/prog.csv').then(t),fetch('/dni.csv').then(t),fetch('/acd.csv').then(t)])}\nfunction load(){pobierz().then(function(a){DN=csv(a[2]);DA=csv(a[3]||'x');\nD=csv(a[0]);D.forEach(function(r){r[0]+=150;if(r[10]==255)r[10]=null});P=csv(a[1]);PP=P.map(function(r){return [r[0]-1800,r[1],r[2],r[3]]});\ndocument.getElementById('inf').textContent=D.length?'Próbek w wybranym zakresie: '+D.length+' (co 5 min). Prognoza: '+(P.length?P.length+' h':'brak')+'.':'Brak zapisanej historii w wybranym zakresie (zapis zaczyna się po ustawieniu zegara z NTP).';draw()\n}).catch(function(e){document.getElementById('inf').textContent='Błąd pobierania danych ze sterownika'+(e&&e.message?': '+e.message:'')+'.'})}\nfunction nice(x){var e=Math.pow(10,Math.floor(Math.log(x)/Math.LN10)),f=x/e;return (f<1.5?1:f<3?2:f<7?5:10)*e}\nfunction zakres(ser,mn0,mx0){var mn=null,mx=null;ser.forEach(function(s){s[0].forEach(function(r){if(r[0]<X0||r[0]>X1)return;var v=r[s[1]];if(v==null)return;v*=s[2];if(mn==null||v<mn)mn=v;if(mx==null||v>mx)mx=v})});\nif(mn==null){mn=0;mx=1}if(mn0!=null&&mn0<mn)mn=mn0;if(mx0!=null&&mx0>mx)mx=mx0;if(mx-mn<1e-6){mx+=1;mn-=1}\nvar st=nice((mx-mn)/4);return [Math.floor(mn/st+1e-9)*st,Math.ceil(mx/st-1e-9)*st,st]}\nfunction dz(s){return s[2]<0.1?2:s[2]<1?1:0}\nfunction osY(g,s,t,h,prawa,col,d){var Y=function(v){return t+h-(v-s[0])/(s[1]-s[0])*h};g.fillStyle=col;g.textAlign=prawa?'left':'right';g.textBaseline='middle';\nfor(var v=s[0];v<=s[1]+s[2]*0.01;v+=s[2]){var y=Y(v);if(!prawa){g.strokeStyle='#e8e8e8';g.beginPath();g.moveTo(L,y);g.lineTo(L+WX,y);g.stroke()}g.fillText(v.toFixed(d),prawa?L+WX+4:L-4,y)}\ng.textAlign='left';g.textBaseline='alphabetic';return Y}\nfunction clip(g){g.save();g.beginPath();g.rect(L,CT,WX,CH);g.clip()}\nfunction lin(g,X,Y,d,c,f,col,dash,gap,tmax){clip(g);g.beginPath();g.strokeStyle=col;g.lineWidth=1.6;g.setLineDash(dash?[5,4]:[]);var pen=false,pt=0;\nfor(var k=0;k<d.length;k++){var r=d[k],v=r[c];if(tmax!=null&&r[0]>=tmax){pen=false;continue}if(v==null){pen=false;continue}if(pen&&r[0]-pt>gap)pen=false;\nvar x=X(r[0]),y=Y(v*f);if(pen)g.lineTo(x,y);else{g.moveTo(x,y);g.lineTo(x+0.5,y)}pen=true;pt=r[0]}\ng.stroke();g.restore()}\nfunction ymd(d){return d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate()}\nfunction dniLista(){var r=[],m={},d0=new Date();DN.forEach(function(x){m[x[0]]=x});for(var i=-ND+1;i<=1;i++){var d=new Date(d0.getFullYear(),d0.getMonth(),d0.getDate()+i),q=m[ymd(d)]||[0,null,null,0];r.push([ymd(d),q[1],q[2],q[3],i==0?1:i==1?2:0,d])}return r}\nfunction tmP(){return P.length?P[0][0]:null}\nvar RYS={\nsl:function(g,X,t,h){var hl=16,hv=h-hl-4,s=zakres([[D,8,0.1]],0,250),Y=osY(g,s,t,hv,0,'#444',0);clip(g);\nD.forEach(function(r){var x=X(r[0]-150),w=Math.max(1,X(r[0]+150)-x);if(r[8]==null&&r[3]){g.fillStyle='rgba(31,111,209,'+(0.15+0.35*r[3]/100)+')';g.fillRect(x,t,w,hv)}\nif(r[4]){g.fillStyle='#2a9d3a';g.globalAlpha=0.3+0.7*r[4]/100;g.fillRect(x,t+h-hl,w,hl-2);g.globalAlpha=1}});\ng.strokeStyle='#ccc';g.beginPath();g.moveTo(L,t+h-hl-2);g.lineTo(L+WX,t+h-hl-2);g.stroke();g.restore();\nlin(g,X,Y,D,8,0.1,'#1f6fd1',0,900);g.textAlign='right';g.fillStyle='#2a9d3a';g.fillText('LP',L-4,t+h-4);g.textAlign='left'},\nu:function(g,X,t,h){var s=zakres([[D,1,0.001]]),Y=osY(g,s,t,h,0,'#1f6fd1',dz(s)),Y2=osY(g,[0,100,25],t,h,1,'#d62828',0);lin(g,X,Y2,D,2,1,'#d62828',0,900);lin(g,X,Y,D,1,0.001,'#1f6fd1',0,900)},\np:function(g,X,t,h){var s=zakres([[D,5,1],[D,6,1],[PP,2,1]],0),Y=osY(g,s,t,h,0,'#555',dz(s));lin(g,X,Y,D,6,1,'#888',0,900);lin(g,X,Y,PP,2,1,'#e08a00',1,4000);lin(g,X,Y,D,5,1,'#e08a00',0,900)},\ni:function(g,X,t,h){var s=zakres([[D,7,0.1]],0),Y=osY(g,s,t,h,0,'#555',dz(s));g.strokeStyle='#999';g.beginPath();g.moveTo(L,Y(0));g.lineTo(L+WX,Y(0));g.stroke();lin(g,X,Y,D,7,0.1,'#7a3fb0',0,900)},\nw:function(g,X,t,h){clip(g);g.fillStyle='rgba(125,135,145,0.22)';var pen=false,x0=0,xl=0;g.beginPath();P.forEach(function(r){if(r[6]==null){if(pen){g.lineTo(xl,t+h);g.closePath();pen=false}return}var x=X(r[0]),y=t+h-r[6]/100*h;if(!pen){g.moveTo(x,t+h);pen=true;x0=x}g.lineTo(x,y);xl=x});if(pen){g.lineTo(xl,t+h);g.closePath()}g.fill();g.restore();\nvar s=zakres([[D,9,0.1],[P,4,0.1]]),Y=osY(g,s,t,h,0,'#d22',dz(s)),s2=zakres([[PP,3,0.01]],0,0.5),Y2=osY(g,s2,t,h,1,'#2b7bd6',dz(s2));\nclip(g);g.fillStyle='rgba(43,123,214,0.45)';PP.forEach(function(r){if(!r[3])return;var x=X(r[0]-1800);g.fillRect(x,Y2(r[3]*0.01),Math.max(1,X(r[0]+1800)-x-1),Y2(0)-Y2(r[3]*0.01))});g.restore();\nlin(g,X,Y,D,9,0.1,'#d22',0,900,tmP());lin(g,X,Y,P,4,0.1,'#d22',0,4000)},\ns:function(g,X,t,h){var s=zakres([[D,10,1],[P,5,1]],0,5),Y=osY(g,s,t,h,0,'#2b7bd6',dz(s));lin(g,X,Y,D,10,1,'#2b7bd6',0,900,tmP());lin(g,X,Y,P,5,1,'#2b7bd6',0,4000)},\ndz:function(g,X,t,h){var dn=dniLista(),n=dn.length,mx=1;DZ=dn;dn.forEach(function(r){if(r[1]!=null)mx=Math.max(mx,r[1]/1000);if(r[2]!=null)mx=Math.max(mx,r[2]/1000)});\nvar s=zakres([],0,mx),Y=osY(g,s,t,h,0,'#555',dz(s)),bw=WX/n,k=Math.max(1,Math.ceil(n*44/WX)),y0=Y(0);g.textAlign='center';\ndn.forEach(function(r,i){var x=L+i*bw,b=Math.max(2,bw*0.36);if(r[4]==1){g.fillStyle='#fff6d0';g.fillRect(x,t,bw,h)}if(r[4]==2){g.fillStyle='rgba(0,0,0,0.06)';g.fillRect(x,t,bw,h)}\nif(r[1]!=null){var y1=Y(r[1]/1000);g.fillStyle='#e08a00';g.fillRect(x+bw*0.12,y1,b,y0-y1)}\nif(r[2]!=null){var y2=Y(r[2]/1000);g.fillStyle='rgba(31,111,209,0.18)';g.fillRect(x+bw*0.52,y2,b,y0-y2);g.strokeStyle='#1f6fd1';g.lineWidth=1.5;g.setLineDash(r[3]?[]:[4,3]);g.strokeRect(x+bw*0.52+.75,y2+.75,b-1.5,y0-y2-1.5);g.setLineDash([]);g.lineWidth=1}\nif(n<=16&&r[1]!=null){g.fillStyle='#8a5200';g.font='11px sans-serif';g.fillText((r[1]/1000).toFixed(1),x+bw*0.12+b/2,Math.max(t+11,Y(r[1]/1000)-3))}\nif((n-1-i)%k==0){var d=r[5];g.fillStyle='#333';g.font=(r[4]==1?'bold ':'')+'12px sans-serif';g.fillText(r[4]==1?'dziś':r[4]==2?'jutro':d.getDate()+'.'+('0'+(d.getMonth()+1)).slice(-2),x+bw/2,t+h+15)}});\ng.textAlign='left';g.font='12px sans-serif'},\nadz:function(g,X,t,h){var m={},d0=new Date(),dn=[],mx=1;DA.forEach(function(x){m[x[0]]=x});for(var i=-ND+1;i<=0;i++){var d=new Date(d0.getFullYear(),d0.getMonth(),d0.getDate()+i),q=m[ymd(d)];dn.push([ymd(d),q?q[1]:null,q?q[2]:null,q?q[3]:0,i==0?1:0,d]);if(q)mx=Math.max(mx,(q[1]+q[2])/1000)}\nAZ=dn;var n=dn.length,s=zakres([],0,mx),Y=osY(g,s,t,h,0,'#555',dz(s)),bw=WX/n,k=Math.max(1,Math.ceil(n*44/WX)),y0=Y(0);g.textAlign='center';\ndn.forEach(function(r,i){var x=L+i*bw,b=Math.max(2,bw*0.6);if(r[4]){g.fillStyle='#fff6d0';g.fillRect(x,t,bw,h)}\nif(r[1]!=null){var y1=Y(r[1]/1000),y2=Y((r[1]+r[2])/1000);g.fillStyle='#8ec1f0';g.fillRect(x+bw*0.2,y1,b,y0-y1);g.fillStyle='#1f4e99';g.fillRect(x+bw*0.2,y2,b,y1-y2);\nif(n<=16){g.fillStyle='#1f4e99';g.font='11px sans-serif';g.fillText(((r[1]+r[2])/1000).toFixed(1),x+bw/2,Math.max(t+11,y2-3))}}\nif((n-1-i)%k==0){var d=r[5];g.fillStyle='#333';g.font=(r[4]?'bold ':'')+'12px sans-serif';g.fillText(r[4]?'dziś':d.getDate()+'.'+('0'+(d.getMonth()+1)).slice(-2),x+bw/2,t+h+15)}});\ng.textAlign='left';g.font='12px sans-serif'},\nk:function(g,X,t,h){var Y=osY(g,[0,100,25],t,h,0,'#555',0);lin(g,X,Y,D,11,1,'#c07000',0,900)}};\nfunction ticks(){var st=[1,2,3,6,12,24,48],sp=X1-X0,k=0;while(k<st.length-1&&st[k]*3600/sp*WX<62)k++;var s=st[k],r=[];\nfor(var t=Math.ceil(X0/3600)*3600;t<=X1;t+=3600){var d=new Date(t*1000),hr=d.getHours();if(s<24?hr%s==0:(hr==0&&(s==24||d.getDate()%2==0)))r.push([t,hr==0?(d.getDate()+'.'+('0'+(d.getMonth()+1)).slice(-2)):(hr+':00'),hr==0])}return r}\nfunction tlo(g,X,t,h,now,tk){g.fillStyle='#fff6d0';for(var u=Math.floor(X0/3600)*3600;u<X1;u+=3600){var hr=new Date(u*1000).getHours();if(hr>=22||hr<6||hr==13||hr==14){var a=Math.max(X(u),L),b=Math.min(X(u+3600),L+WX);if(b>a)g.fillRect(a,t,b-a,h)}}\nvar xn=X(now);if(xn<L+WX){g.fillStyle='rgba(0,0,0,0.06)';g.fillRect(xn,t,L+WX-xn,h)}\ntk.forEach(function(k){var x=X(k[0]);g.strokeStyle=k[2]?'#bbb':'#e8e8e8';g.beginPath();g.moveTo(x,t);g.lineTo(x,t+h);g.stroke()});\ng.strokeStyle='#d33';g.setLineDash([3,3]);g.beginPath();g.moveTo(xn,t);g.lineTo(xn,t+h);g.stroke();g.setLineDash([])}\nfunction slowa(t){var r=[],re=/\\{(#[0-9a-fA-F]{3,6})\\|([^}]*)\\}|([^{]+)/g,m;while((m=re.exec(t))){var c=m[1]||null,x=m[1]?m[2]:m[3];var g0=r.length&&!m[1]&&x.charAt(0)!=' ';x.split(' ').forEach(function(w,i){if(w)r.push([w,c,i==0&&g0])})}return r}\nfunction zawin(g,t,w0,w){var r=[],l=[],dl=0,m=w0,sp=g.measureText(' ').width;slowa(t).forEach(function(x){var ww=g.measureText(x[0]).width,s1=x[2]?0:sp;if(l.length&&dl+s1+ww>m){r.push(l);l=[];dl=0;m=w}dl+=(l.length?s1:0)+ww;l.push(x)});r.push(l);return r}\nfunction kolT(c,txt,b){return '<span style=\"color:'+c+'\">'+txt+(b!=null?': <b>'+b+'<\/b>':'')+'<\/span>'}\nfunction draw(){var vis=PN.filter(function(p){return on(p[0])}),w=C.parentNode.clientWidth,GO=22,GP=26,hh=10,g=C.getContext('2d');\nvis.forEach(function(p){g.font='bold 12px sans-serif';var a=g.measureText(p[1]).width+20;g.font='12px sans-serif';p.z=zawin(g,p[2],w-8-a,w-8);p.a=a;p.gt=10+p.z.length*15;hh+=p.gt+p[3]+GO+GP});\nvar dpr=window.devicePixelRatio||1;C.width=Math.round(w*dpr);C.height=Math.round(hh*dpr);C.style.width=w+'px';C.style.height=hh+'px';\ng=C.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,hh);g.font='12px sans-serif';g.lineJoin='round';\nvar now=Date.now()/1000;WX=w-L-R;X0=now-H*3600;X1=now+(F?Math.min(24,Math.max(3,H/2))*3600:0);\nvar X=function(t){return L+(t-X0)/(X1-X0)*WX},tk=ticks(),y=0;PNL=[];\nvis.forEach(function(p){var t=y+p.gt,h=p[3];CT=t;CH=h;g.fillStyle='#222';g.font='bold 12px sans-serif';g.fillText(p[1],4,y+14);g.font='12px sans-serif';g.fillStyle='#555';\np.z.forEach(function(l,i){var xx=i?4:p.a,sp=g.measureText(' ').width;l.forEach(function(x,n){if(n&&x[2])xx-=sp;g.fillStyle=x[1]||'#555';g.fillText(x[0],xx,y+14+i*15);xx+=g.measureText(x[0]).width+sp})});if(!p[4])tlo(g,X,t,h,now,tk);g.lineWidth=1;RYS[p[0]](g,X,t,h);g.lineWidth=1;g.strokeStyle='#999';g.strokeRect(L+.5,t+.5,WX,h);\ng.fillStyle='#333';g.textAlign='center';if(!p[4])tk.forEach(function(k){var x=X(k[0]);if(x>L+12&&x<L+WX-12){g.font=(k[2]?'bold ':'')+'12px sans-serif';g.fillText(k[1],x,t+h+15)}});\ng.textAlign='left';g.font='12px sans-serif';PNL.push([p[0],t,h]);y=t+h+GO+GP})}\nfunction bliski(d,t,mx){var b=null,bd=mx;for(var k=0;k<d.length;k++){var e=Math.abs(d[k][0]-t);if(e<bd){bd=e;b=d[k]}}return b}\nfunction f1(v,f,d,j){return v==null?'-':(v*f).toFixed(d)+' '+j}\nfunction ukryj(){V.style.display=TP.style.display='none'}\nfunction pm(e){var rc=C.getBoundingClientRect(),x=e.clientX-rc.left,y=e.clientY-rc.top,n=null;if(x<L||x>L+WX)return ukryj();\nPNL.forEach(function(q){if(y>=q[1]-4&&y<=q[2]+q[1]+4)n=q});if(!n)return ukryj();var id=n[0];\nif(id=='adz'){var j=Math.floor((x-L)/WX*AZ.length),z=AZ[j];if(!z)return ukryj();var s='<b>'+z[5].toLocaleDateString('pl-PL',{weekday:'short',day:'numeric',month:'numeric',year:'numeric'})+'<\/b>'+(z[4]?' (dziś, do teraz)':'');\nif(z[1]==null)s+='<br>brak danych';else{s+='<br>'+kolT('#4a90d9','Strefa tania',f1(z[1],0.001,2,'kWh'))+'<br>'+kolT('#1f4e99','Strefa droga',f1(z[2],0.001,2,'kWh'))+'<br>Razem: <b>'+f1(z[1]+z[2],0.001,2,'kWh')+'<\/b>';if(z[3])s+='<br>Bez danych z falownika: '+z[3]+' min'}\nV.style.display='none';TP.innerHTML=s;TP.style.display='block';var tw=TP.offsetWidth;TP.style.left=(x+12+tw>rc.width?Math.max(0,x-12-tw):x+12)+'px';TP.style.top=Math.max(0,y+16)+'px';return}\nif(id=='dz'){var j=Math.floor((x-L)/WX*DZ.length),z=DZ[j];if(!z)return ukryj();var s='<b>'+z[5].toLocaleDateString('pl-PL',{weekday:'short',day:'numeric',month:'numeric',year:'numeric'})+'<\/b>'+(z[4]==1?' (dziś, do teraz)':z[4]==2?' (jutro)':'');\ns+='<br>'+kolT('#e08a00','Produkcja PV',f1(z[1],0.001,2,'kWh'))+'<br>'+kolT('#1f6fd1','Prognoza '+(z[2]==null?'':z[3]?'z poprzedniego dnia':'z tego samego dnia'),f1(z[2],0.001,2,'kWh'));if(z[1]!=null&&z[2])s+='<br>Produkcja / prognoza: <b>'+Math.round(z[1]*100/z[2])+'%<\/b>';\nV.style.display='none';TP.innerHTML=s;TP.style.display='block';var tw=TP.offsetWidth;TP.style.left=(x+12+tw>rc.width?Math.max(0,x-12-tw):x+12)+'px';TP.style.top=Math.max(0,y+16)+'px';return}\nvar t=X0+(x-L)/WX*(X1-X0),r=bliski(D,t,450),p=bliski(P,t,1800),q=bliski(PP,t,1800),d=new Date(t*1000);\nvar s='<b>'+d.toLocaleString('pl-PL',{weekday:'short',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'})+'<\/b>'+(t>Date.now()/1000?' (prognoza)':'');\n{\nif(id=='sl'&&r)s+='<br>'+(r[8]!=null?kolT('#1f6fd1','Napięcie sieci',f1(r[8],0.1,0,'V')):kolT('#1f6fd1','Sieć AC dołączona',r[3]+'% czasu')+' (brak danych z falownika)')+'<br>'+kolT('#2a9d3a','LP załączony',r[4]+'% czasu');\nif(id=='u'&&r)s+='<br>'+kolT('#1f6fd1','Napięcie',f1(r[1],0.001,2,'V'))+'<br>'+kolT('#d62828','SoC',f1(r[2],1,0,'%'));\nif(id=='p'){if(r)s+='<br>'+kolT('#e08a00','PV',f1(r[5],1,0,'W'))+'<br>'+kolT('#888888','Wyjście',f1(r[6],1,0,'W'));if(q)s+='<br>'+kolT('#e08a00','Prognoza PV',f1(q[2],1,0,'W'))+' (nasłonecznienie paneli '+q[1]+' W/m²)'}\nif(id=='i'&&r)s+='<br>'+kolT('#7a3fb0','Prąd akumulatora',f1(r[7],0.1,1,'A'));\nif(id=='w'){var tt=p?p[4]:r?r[9]:null;s+='<br>'+kolT('#dd2222','Temperatura',f1(tt,0.1,1,'°C'));if(q)s+='<br>'+kolT('#2b7bd6','Opad śniegu',f1(q[3],0.01,2,'cm/h'));if(p&&p[6]!=null)s+='<br>'+kolT('#7d8791','Zachmurzenie',p[6]+' %')}\nif(id=='s'){var sn=p?p[5]:r?r[10]:null;s+='<br>'+kolT('#2b7bd6','Śnieg na panelach',f1(sn,1,0,'mm'))}\nif(id=='k'&&r)s+='<br>'+kolT('#c07000','Zaufanie do PV',f1(r[11],1,0,'%'))}\nV.style.display='block';V.style.left=x+'px';V.style.top=n[1]+'px';V.style.height=n[2]+'px';\nTP.innerHTML=s;TP.style.display='block';var tw=TP.offsetWidth;TP.style.left=(x+12+tw>rc.width?Math.max(0,x-12-tw):x+12)+'px';TP.style.top=Math.max(0,y+16)+'px'}\nC.addEventListener('pointermove',pm);C.addEventListener('pointerdown',pm);C.addEventListener('pointerleave',ukryj);\nwindow.addEventListener('resize',draw);ctl();load();setInterval(load,window.WYK_ODSWIEZ||60000);window.WYK_LOAD=load;window.WYK_DRAW=draw;\n";
+
+// ---------- aktualizacja: plik .bin -> GitHub (API, token z tej przeglądarki) -> komenda "ota" do sterownika ----------
+let aktPlik=null,aktBin=null,aktSha='';
+function ls(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}}
+function lsz(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function aktStart(){
+  $('ghRepo').value=ls('gh_repo','agbismm/aclp');$('ghGal').value=ls('gh_gal','main');$('ghKat').value=ls('gh_kat','fw/');$('ghTok').value=ls('gh_tok','');
+}
+['ghRepo','ghGal','ghKat','ghTok'].forEach(i=>$(i).addEventListener('change',()=>lsz({ghRepo:'gh_repo',ghGal:'gh_gal',ghKat:'gh_kat',ghTok:'gh_tok'}[i],$(i).value.trim())));
+function aktLog(t,kl){const p=document.createElement('div');p.className='status '+(kl||'');p.textContent=new Date().toLocaleTimeString('pl-PL')+'  '+t;$('aktLog').prepend(p)}
+let aktHtml=false;  // panel: plik .html -> GitHub Pages (bez polecenia dla sterownika)
+async function aktWybierz(f){
+  if(!f)return;aktHtml=/\.html?$/i.test(f.name);
+  if(!aktHtml&&!/\.bin$/i.test(f.name)){$('plikInfo').textContent='To nie jest plik .bin ani .html';return}
+  aktPlik=f;aktBin=new Uint8Array(await f.arrayBuffer());
+  if(aktHtml){const t=new TextDecoder().decode(aktBin);
+    if(!/Sterownik AC\/LP/.test(t)||!/WYK_KOD/.test(t)||!/aclp\/cmd\/set/.test(t)){$('plikInfo').textContent=f.name+' - to nie wygląda na panel zdalny sterownika (nie wysyłam)';aktBin=null;$('aktBtn').disabled=true;return}
+    $('plikInfo').textContent=f.name+' - '+(aktBin.length/1024).toFixed(0)+' kB; zostanie zapisany w repozytorium jako panel_zdalny.html (poprzedni jako panel_zdalny_poprzedni.html)';
+    $('aktBtn').textContent='Wyślij panel na GitHub';$('aktBtn').disabled=false;return}
+  $('aktBtn').textContent='Wyślij na GitHub i aktualizuj';
+  const h=new Uint8Array(await crypto.subtle.digest('SHA-256',aktBin));aktSha=[...h].map(b=>b.toString(16).padStart(2,'0')).join('');
+  $('plikInfo').textContent=f.name+' - '+(aktBin.length/1024).toFixed(0)+' kB, SHA-256 '+aktSha;$('aktBtn').disabled=false;
+}
+$('strefa').onclick=()=>$('plik').click();
+$('plik').onchange=e=>aktWybierz(e.target.files[0]);
+$('strefa').ondragover=e=>{e.preventDefault();$('strefa').style.background='#eef5ff'};
+$('strefa').ondragleave=()=>{$('strefa').style.background=''};
+$('strefa').ondrop=e=>{e.preventDefault();$('strefa').style.background='';aktWybierz(e.dataTransfer.files[0])};
+function b64(u){let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
+$('aktBtn').onclick=async()=>{
+  const repo=$('ghRepo').value.trim(),gal=$('ghGal').value.trim(),tok=$('ghTok').value.trim();
+  let kat=$('ghKat').value.trim().replace(/^\/+/,'');if(kat&&!kat.endsWith('/'))kat+='/';
+  if(!aktBin||!repo||!tok){aktLog('Brak pliku, repozytorium albo tokenu.','blad');return}
+  if(aktHtml){wyslijPanel(repo,gal,tok);return}
+  if(!klient||!klient.connected||online===false){aktLog('Sterownik albo broker niedostępny.','blad');return}
+  if(!confirm('Wgrać '+aktPlik.name+' do sterownika? Sterownik zrestartuje się.'))return;
+  const d=new Date(),p2=x=>String(x).padStart(2,'0');
+  const nazwa='sterownik_'+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+'_'+p2(d.getHours())+p2(d.getMinutes())+p2(d.getSeconds())+'.bin';
+  $('aktBtn').disabled=true;aktLog('Wysyłanie na GitHub: '+kat+nazwa+'…','czeka');
+  try{
+    const r=await fetch('https://api.github.com/repos/'+repo+'/contents/'+kat+nazwa,{method:'PUT',
+      headers:{'Authorization':'Bearer '+tok,'Accept':'application/vnd.github+json'},
+      body:JSON.stringify({message:'Program sterownika '+nazwa,content:b64(aktBin),branch:gal})});
+    if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error('GitHub '+r.status+(j.message?': '+j.message:''))}
+    aktLog('Plik jest na GitHub. Zlecam aktualizację sterownikowi…','ok');
+    wyslijAkt(nazwa+':'+aktSha);
+  }catch(e){aktLog('Błąd: '+e.message,'blad');$('aktBtn').disabled=false}
+};
+// v3.27: nowy panel na GitHub Pages: kopia obecnego (panel_zdalny_poprzedni.html), potem nadpisanie panel_zdalny.html
+async function wyslijPanel(repo,gal,tok){
+  if(!confirm('Zastąpić panel zdalny w repozytorium '+repo+' plikiem '+aktPlik.name+'?'))return;
+  const H={'Authorization':'Bearer '+tok,'Accept':'application/vnd.github+json'},U='https://api.github.com/repos/'+repo+'/contents/';
+  const pobierz=async n=>{const r=await fetch(U+n+'?ref='+encodeURIComponent(gal),{headers:H,cache:'no-store'});
+    if(r.status===404)return null;if(!r.ok)throw new Error('GitHub '+r.status+' (odczyt '+n+')');return r.json()};
+  const zapisz=async(n,tresc64,sha,msg)=>{const b={message:msg,content:tresc64,branch:gal};if(sha)b.sha=sha;
+    const r=await fetch(U+n,{method:'PUT',headers:H,body:JSON.stringify(b)});
+    if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error('GitHub '+r.status+(j.message?': '+j.message:'')+' (zapis '+n+')')}};
+  $('aktBtn').disabled=true;
+  try{
+    aktLog('Odczyt obecnego panelu z GitHub…','czeka');
+    const ob=await pobierz('panel_zdalny.html');
+    if(ob&&ob.content){
+      const st=await pobierz('panel_zdalny_poprzedni.html');
+      await zapisz('panel_zdalny_poprzedni.html',ob.content.replace(/\n/g,''),st&&st.sha,'Kopia poprzedniego panelu zdalnego');
+      aktLog('Kopia poprzedniego panelu: panel_zdalny_poprzedni.html','ok');
+    }
+    await zapisz('panel_zdalny.html',b64(aktBin),ob&&ob.sha,'Panel zdalny '+new Date().toISOString().slice(0,16).replace('T',' '));
+    aktLog('Nowy panel jest na GitHub. GitHub Pages publikuje go zwykle w 1-2 min - potem przeładuj stronę (Ctrl+F5).','ok');
+  }catch(e){aktLog('Błąd: '+e.message,'blad')}
+  $('aktBtn').disabled=false;
+}
+function wyslijAkt(v){
+  const id=++nrKom;
+  oczek[id]={k:'ota',t:setTimeout(()=>{delete oczek[id];aktLog('Brak potwierdzenia ze sterownika.','blad');$('aktBtn').disabled=false},15000)};
+  klient.publish(T_SET,JSON.stringify({id,k:'ota',v}),{qos:1});
+}
+function otaKomunikat(j){
+  const t={pobieranie:'Pobieranie: '+j.proc+'%',blad:'Błąd aktualizacji: '+j.info,restart:'Wgrano - sterownik się restartuje…',
+    ok:'Nowa wersja '+j.wersja+' działa i została zatwierdzona.',cofnieto:'Przywrócono poprzednią wersję ('+j.wersja+'): '+j.info}[j.etap]||JSON.stringify(j);
+  aktLog(t,j.etap==='blad'||j.etap==='cofnieto'?'blad':j.etap==='ok'||j.etap==='restart'?'ok':'czeka');
+  if(j.etap==='blad'||j.etap==='ok'||j.etap==='cofnieto')$('aktBtn').disabled=!aktBin;
+  if(j.etap!=='pobieranie'&&sek!=='akt')idz('akt');
+}
+
+setInterval(pasek,1000);
+$('formLog').onsubmit=e=>{e.preventDefault();polacz($('fHost').value.trim(),$('fUser').value.trim(),$('fPass').value,$('fPam').checked)};
+$('wyloguj').onclick=e=>{e.preventDefault();zapamietaj(null);if(klient)klient.end(true);klient=null;opis=null;stan={};ostStan=0;online=null;
+  $('fPass').value='';$('logStatus').textContent='';$('hz').textContent='';logowanie();pasek()};
+const d=zapisane();
+if(d){$('fHost').value=d.host;$('fUser').value=d.user;$('fPass').value=d.pass;$('fPam').checked=true;polacz(d.host,d.user,d.pass,true)}
+</script>
+</body>
+</html>
