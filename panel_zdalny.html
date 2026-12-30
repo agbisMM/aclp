@@ -77,9 +77,9 @@ form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4
       bez dodatkowego transferu przez broker. Przy „wszystkie” przeglądarka może zapytać o zgodę na pobranie kilku plików.</p></section>
     <section class="karta ukryj" id="sAkt"><h3>Aktualizacja programu</h3>
       <div id="strefa" style="border:2px dashed #9fb3c8;border-radius:10px;padding:26px;text-align:center;color:#5f6b7a;cursor:pointer">
-        Upuść tutaj plik <b>.bin</b> (Arduino IDE: Szkic &rarr; Eksportuj skompilowany plik binarny) albo nowy <b>panel_zdalny.html</b>,
+        Upuść tutaj plik <b>.bin</b> (Arduino IDE: Szkic &rarr; Eksportuj skompilowany plik binarny) i/albo nowy <b>panel_zdalny.html</b> (oba naraz: najpierw panel, potem program),
         albo kliknij, żeby wybrać
-        <input type="file" id="plik" accept=".bin,.html" style="display:none"></div>
+        <input type="file" id="plik" accept=".bin,.html" multiple style="display:none"></div>
       <p id="plikInfo" class="op"></p>
       <p><button id="aktBtn" style="margin:0" disabled>Wyślij na GitHub i aktualizuj</button></p>
       <div id="aktLog" class="op"></div>
@@ -98,7 +98,7 @@ form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4
   </div>
 </main>
 <script>
-const PANEL_WERSJA='1.06';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
+const PANEL_WERSJA='1.07';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
 
 const T_STAN='aclp/esp/stan',T_OPIS='aclp/esp/opis',T_ONLINE='aclp/esp/online',T_ACK='aclp/esp/ack',T_SET='aclp/cmd/set';
 const $=id=>document.getElementById(id);
@@ -459,33 +459,49 @@ function aktStart(){
 }
 ['ghRepo','ghGal','ghKat','ghTok'].forEach(i=>$(i).addEventListener('change',()=>lsz({ghRepo:'gh_repo',ghGal:'gh_gal',ghKat:'gh_kat',ghTok:'gh_tok'}[i],$(i).value.trim())));
 function aktLog(t,kl){const p=document.createElement('div');p.className='status '+(kl||'');p.textContent=new Date().toLocaleTimeString('pl-PL')+'  '+t;$('aktLog').prepend(p)}
-let aktHtml=false;  // panel: plik .html -> GitHub Pages (bez polecenia dla sterownika)
-async function aktWybierz(f){
-  if(!f)return;aktHtml=/\.html?$/i.test(f.name);
-  if(!aktHtml&&!/\.bin$/i.test(f.name)){$('plikInfo').textContent='To nie jest plik .bin ani .html';return}
-  aktPlik=f;aktBin=new Uint8Array(await f.arrayBuffer());
-  if(aktHtml){const t=new TextDecoder().decode(aktBin);
-    if(!/Sterownik AC\/LP/.test(t)||!/WYK_KOD/.test(t)||!/aclp\/cmd\/set/.test(t)){$('plikInfo').textContent=f.name+' - to nie wygląda na panel zdalny sterownika (nie wysyłam)';aktBin=null;$('aktBtn').disabled=true;return}
-    const pw=(t.match(/PANEL_WERSJA='([^']+)'/)||[])[1];
-    $('plikInfo').textContent=f.name+(pw?' (panel v'+pw+', obecny v'+PANEL_WERSJA+')':'')+' - '+(aktBin.length/1024).toFixed(0)+' kB; zostanie zapisany w repozytorium jako panel_zdalny.html (poprzedni jako panel_zdalny_poprzedni.html)';
-    $('aktBtn').textContent='Wyślij panel na GitHub';$('aktBtn').disabled=false;return}
-  $('aktBtn').textContent='Wyślij na GitHub i aktualizuj';
-  const h=new Uint8Array(await crypto.subtle.digest('SHA-256',aktBin));aktSha=[...h].map(b=>b.toString(16).padStart(2,'0')).join('');
-  $('plikInfo').textContent=f.name+' - '+(aktBin.length/1024).toFixed(0)+' kB, SHA-256 '+aktSha;$('aktBtn').disabled=false;
+// v1.07: wybór jednego albo dwóch plików naraz (.html = panel, .bin = program); bez okien potwierdzenia - przycisk aktywny tylko z plikiem
+let aktPan=null;  // panel: {f, bin} -> GitHub Pages (bez polecenia dla sterownika)
+function aktStanBtn(){
+  const b=$('aktBtn');b.disabled=!(aktPan||aktBin);
+  b.textContent=aktPan&&aktBin?'Wyślij panel, potem program i aktualizuj':aktPan?'Wyślij panel na GitHub':'Wyślij na GitHub i aktualizuj';
 }
+function aktInfo(){
+  const w=[];
+  if(aktPan){const t=new TextDecoder().decode(aktPan.bin),pw=(t.match(/PANEL_WERSJA='([^']+)'/)||[])[1];
+    w.push(aktPan.f.name+(pw?' (panel v'+pw+', obecny v'+PANEL_WERSJA+')':'')+' - '+(aktPan.bin.length/1024).toFixed(0)+' kB; zostanie zapisany w repozytorium jako panel_zdalny.html (poprzedni jako panel_zdalny_poprzedni.html)')}
+  if(aktBin)w.push(aktPlik.name+' - '+(aktBin.length/1024).toFixed(0)+' kB, SHA-256 '+aktSha);
+  $('plikInfo').textContent=w.join('  |  ');
+}
+async function aktWybierzWiele(lista){
+  const fs=[...(lista||[])];if(!fs.length)return;
+  aktPan=null;aktPlik=null;aktBin=null;aktSha='';
+  const bledy=[];
+  for(const f of fs){
+    if(/\.html?$/i.test(f.name)){
+      const b=new Uint8Array(await f.arrayBuffer()),t=new TextDecoder().decode(b);
+      if(!/Sterownik AC\/LP/.test(t)||!/WYK_KOD/.test(t)||!/aclp\/cmd\/set/.test(t))bledy.push(f.name+' - to nie wygląda na panel zdalny sterownika (nie wysyłam)');
+      else aktPan={f,bin:b};
+    }else if(/\.bin$/i.test(f.name)){
+      aktPlik=f;aktBin=new Uint8Array(await f.arrayBuffer());
+      const h=new Uint8Array(await crypto.subtle.digest('SHA-256',aktBin));aktSha=[...h].map(b=>b.toString(16).padStart(2,'0')).join('');
+    }else bledy.push(f.name+' - to nie jest plik .bin ani .html');
+  }
+  aktInfo();if(bledy.length)$('plikInfo').textContent=($('plikInfo').textContent?$('plikInfo').textContent+'  |  ':'')+bledy.join('  |  ');
+  aktStanBtn();
+}
+function aktWybierz(f){return aktWybierzWiele(f?[f]:[])}
 $('strefa').onclick=()=>$('plik').click();
-$('plik').onchange=e=>aktWybierz(e.target.files[0]);
+$('plik').onchange=e=>{aktWybierzWiele(e.target.files);e.target.value=''};
 $('strefa').ondragover=e=>{e.preventDefault();$('strefa').style.background='#eef5ff'};
 $('strefa').ondragleave=()=>{$('strefa').style.background=''};
-$('strefa').ondrop=e=>{e.preventDefault();$('strefa').style.background='';aktWybierz(e.dataTransfer.files[0])};
+$('strefa').ondrop=e=>{e.preventDefault();$('strefa').style.background='';aktWybierzWiele(e.dataTransfer.files)};
 function b64(u){let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
 $('aktBtn').onclick=async()=>{
   const repo=$('ghRepo').value.trim(),gal=$('ghGal').value.trim(),tok=$('ghTok').value.trim();
   let kat=$('ghKat').value.trim().replace(/^\/+/,'');if(kat&&!kat.endsWith('/'))kat+='/';
-  if(!aktBin||!repo||!tok){aktLog('Brak pliku, repozytorium albo tokenu.','blad');return}
-  if(aktHtml){wyslijPanel(repo,gal,tok);return}
-  if(!klient||!klient.connected||online===false){aktLog('Sterownik albo broker niedostępny.','blad');return}
-  if(!confirm('Wgrać '+aktPlik.name+' do sterownika? Sterownik zrestartuje się.'))return;
+  if(!(aktBin||aktPan)||!repo||!tok){aktLog('Brak pliku, repozytorium albo tokenu.','blad');return}
+  if(aktBin&&(!klient||!klient.connected||online===false)){aktLog('Sterownik albo broker niedostępny - nic nie wysłano.','blad');return}
+  if(aktPan){if(!await wyslijPanel(repo,gal,tok))return;if(!aktBin)return}
   const d=new Date(),p2=x=>String(x).padStart(2,'0');
   const nazwa='sterownik_'+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+'_'+p2(d.getHours())+p2(d.getMinutes())+p2(d.getSeconds())+'.bin';
   $('aktBtn').disabled=true;aktLog('Wysyłanie na GitHub: '+kat+nazwa+'…','czeka');
@@ -499,8 +515,7 @@ $('aktBtn').onclick=async()=>{
   }catch(e){aktLog('Błąd: '+e.message,'blad');$('aktBtn').disabled=false}
 };
 // v3.27: nowy panel na GitHub Pages: kopia obecnego (panel_zdalny_poprzedni.html), potem nadpisanie panel_zdalny.html
-async function wyslijPanel(repo,gal,tok){
-  if(!confirm('Zastąpić panel zdalny w repozytorium '+repo+' plikiem '+aktPlik.name+'?'))return;
+async function wyslijPanel(repo,gal,tok){  // v1.07: zwraca true po udanym wysłaniu
   const H={'Authorization':'Bearer '+tok,'Accept':'application/vnd.github+json'},U='https://api.github.com/repos/'+repo+'/contents/';
   const pobierz=async n=>{const r=await fetch(U+n+'?ref='+encodeURIComponent(gal),{headers:H,cache:'no-store'});
     if(r.status===404)return null;if(!r.ok)throw new Error('GitHub '+r.status+' (odczyt '+n+')');return r.json()};
@@ -516,10 +531,10 @@ async function wyslijPanel(repo,gal,tok){
       await zapisz('panel_zdalny_poprzedni.html',ob.content.replace(/\n/g,''),st&&st.sha,'Kopia poprzedniego panelu zdalnego');
       aktLog('Kopia poprzedniego panelu: panel_zdalny_poprzedni.html','ok');
     }
-    await zapisz('panel_zdalny.html',b64(aktBin),ob&&ob.sha,'Panel zdalny '+new Date().toISOString().slice(0,16).replace('T',' '));
+    await zapisz('panel_zdalny.html',b64(aktPan.bin),ob&&ob.sha,'Panel zdalny '+new Date().toISOString().slice(0,16).replace('T',' '));
     aktLog('Nowy panel jest na GitHub. GitHub Pages publikuje go zwykle w 1-2 min - potem przeładuj stronę (Ctrl+F5).','ok');
-  }catch(e){aktLog('Błąd: '+e.message,'blad')}
-  $('aktBtn').disabled=false;
+    aktPan=null;aktInfo();aktStanBtn();if(aktBin)$('aktBtn').disabled=true;return true;
+  }catch(e){aktLog('Błąd: '+e.message+(aktBin?' - program nie został wysłany':''),'blad');aktStanBtn();return false}
 }
 function wyslijAkt(v){
   const id=++nrKom;
@@ -530,7 +545,8 @@ function otaKomunikat(j){
   const t={pobieranie:'Pobieranie: '+j.proc+'%',blad:'Błąd aktualizacji: '+j.info,restart:'Wgrano - sterownik się restartuje…',
     ok:'Nowa wersja '+j.wersja+' działa i została zatwierdzona.',cofnieto:'Przywrócono poprzednią wersję ('+j.wersja+'): '+j.info}[j.etap]||JSON.stringify(j);
   aktLog(t,j.etap==='blad'||j.etap==='cofnieto'?'blad':j.etap==='ok'||j.etap==='restart'?'ok':'czeka');
-  if(j.etap==='blad'||j.etap==='ok'||j.etap==='cofnieto')$('aktBtn').disabled=!aktBin;
+  if(j.etap==='ok'||j.etap==='restart'){aktPlik=null;aktBin=null;aktSha='';aktInfo();aktStanBtn()}  // v1.07: po wgraniu wybór czyszczony
+  else if(j.etap==='blad'||j.etap==='cofnieto')aktStanBtn();
   if(j.etap!=='pobieranie'&&sek!=='akt')idz('akt');
 }
 
