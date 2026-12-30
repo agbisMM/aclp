@@ -44,7 +44,7 @@ form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4
 </head>
 <body>
 <header>
-  <div><span id="kropka" class="kropka" title="stan sterownika"></span><b>Sterownik AC/LP</b> <span id="wersja">panel zdalny v1.04</span></div>
+  <div><span id="kropka" class="kropka" title="stan sterownika"></span><b>Sterownik AC/LP</b> <span id="wersja">panel zdalny v1.05</span></div>
   <div class="hz"><span id="hz">łączenie…</span> <a id="wyloguj" class="ukryj" style="color:#a9b4c2;margin-left:10px" href="#">wyloguj</a></div>
 </header>
 <main>
@@ -98,7 +98,7 @@ form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4
   </div>
 </main>
 <script>
-const PANEL_WERSJA='1.04';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
+const PANEL_WERSJA='1.05';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
 
 const T_STAN='aclp/esp/stan',T_OPIS='aclp/esp/opis',T_ONLINE='aclp/esp/online',T_ACK='aclp/esp/ack',T_SET='aclp/cmd/set';
 const $=id=>document.getElementById(id);
@@ -109,9 +109,9 @@ let sek='wyk';  // v3.27: wykresy - zakładka domyślna
 // v3.27: jak na stronie sterownika - Wykresy, Ustawienia (jedna strona z sekcjami), Sterowanie ręczne, Statystyki
 const UST=[
   {id:'ac',n:'AC (sieć)',k:['acmin','acrano','acstop','pelne']},
-  {id:'lp',n:'LP (odbiorniki opcjonalne)',k:['lpczas']},
+  {id:'lp',n:'LP (odbiorniki opcjonalne)',k:['lpczas','lpsoc','lppr']},
   {id:'zegar',n:'Zegar',k:['blad']},
-  {id:'aku',n:'Akumulator',k:['akuah','kotwh','putr','kpel','kpus']},
+  {id:'aku',n:'Akumulator',k:['akuah','kotwh','putr','kpel','kpus','imax']},
   {id:'zuz',n:'Zużycie i plan ładowania',k:['obec']}
 ];
 const SEK=[
@@ -131,6 +131,9 @@ const OPIS={
   lpczas:'Minimalny czas pracy obwodu LP (pompa drenażowa, ładowanie akumulatora rozruchowego, grzejnik) w ciągu doby LP liczonej od 13:00 (początek taniej strefy dziennej). 0 = tylko automatycznie przy nadwyżce PV, 24 = LP załączony stale. Zimą (niskie zaufanie do PV) wymuszony LP pracuje przy dołączonej sieci w taniej strefie, latem także bez sieci.',
   blad:'Różnica między zegarem licznika energii Tauron a czasem rzeczywistym [min]; dodatnia = licznik się spieszy. Przesuwa granice stref taryfy G12 (22:00-06:00 i 13:00-15:00) tak, jak widzi je licznik.',
   sac:'Wymuszenie stanu sieci AC niezależnie od automatyki. Wraca do trybu automatycznego samoczynnie po czasie podanym w nazwie.',
+  imax:'Nastawa falownika (maks. prąd ładowania, widoczna w SoT). Używana przez LP z nadwyżki (próg w % tej wartości). Docelowo sterownik odczyta ją z ramki nastaw falownika.',
+  lpsoc:'LP startuje z nadwyżki PV, gdy SoC z licznika Ah (tylko po kotwicy) jest co najmniej tyle przy ładowaniu; wyłącza się, gdy SoC spadnie o 5% poniżej.',
+  lppr:'… albo gdy prąd ładowania jest co najmniej tyle procent maksymalnego prądu ładowania falownika (PV daje więcej, niż akumulator przyjmie); wyłącza się, gdy prąd spadnie o 5 A poniżej. Napięcie powyżej „LP float” zawsze pozwala na LP.',
   kpel:'Napięcie wg sterownika, od którego (przy prądzie ładowania wg falownika do 3 A, przez ok. 2 min) akumulator uznaje się za pełny. Nieco poniżej napięcia podtrzymania (float) falownika w skali sterownika.',
   kpus:'Napięcie wg sterownika przy małym poborze (do 8 A), przy którym licznik Ah jest korygowany w dół (SoC najwyżej 12%).',
   kotwh:'Przerwa w danych z falownika albo w pracy sterownika (zanik zasilania, restart, nieudana aktualizacja) do tylu godzin nie kasuje kotwicy: energia z przerwy jest szacowana (PV z licznika falownika, zużycie i ładowanie z sieci ze średnich sprzed przerwy). Dłuższa przerwa: licznik od nowa z napięcia („szacowany”). 0 = każda przerwa dłuższa niż 10 min kasuje kotwicę.',
@@ -140,7 +143,7 @@ const OPIS={
   slp:'Wymuszenie stanu obwodu LP niezależnie od automatyki. Wraca do trybu automatycznego samoczynnie po czasie podanym w nazwie.'
 };
 // pola stanu pokazywane w kafelkach i pasku (reszta -> sekcja "Inne")
-const POLA_ZNANE=['pvu','pvi','ufal','urozn','kpel','kpus','kotwh','putr','obec','kotwutr','wout','zuzt','zuzw','zuzm','zuzj','typj','plan','akuah','isr','pbat','bpoz','bkier','zegfal','ubat','soc','socz','ibat','trend','ac','acdol','usiec','lp','lpzal','lpmin','pvw','pvdz','pvwcz','pvmies','pvbrak',
+const POLA_ZNANE=['imax','lpsoc','lppr','pvu','pvi','ufal','urozn','kpel','kpus','kotwh','putr','obec','kotwutr','wout','zuzt','zuzw','zuzm','zuzj','typj','plan','akuah','isr','pbat','bpoz','bkier','zegfal','ubat','soc','socz','ibat','trend','ac','acdol','usiec','lp','lpzal','lpmin','pvw','pvdz','pvwcz','pvmies','pvbrak',
   'pogdz','progdz','pogj','progj','zauf','zaufz','fal','zegar',
   'acw','achz','acdzt','acdzd','acwczt','acwczd','acmt','acmd','acbrak','otatest','pbat','bpoz','bkier','zegfal'];
 
