@@ -7,7 +7,7 @@
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
 <!-- Panel zdalny (MQTT przez EMQX) w wyglądzie strony WWW sterownika (v3.21+): pasek statusu, kafelki, sekcje w kartach.
      Klucze pól znane panelowi są pokazane w kafelkach i sekcjach; pola i nastawy, których panel nie zna, trafiają do
-     sekcji "Inne" (dodanie pola w sterowniku nie wymaga zmiany panelu). Protokół: ZDALNY_PROTOKOL.md. -->
+     grupy "Inne" w Ustawieniach (dodanie pola w sterowniku nie wymaga zmiany panelu). Protokół: ZDALNY_PROTOKOL.md. -->
 <style>
 :root{--t:#1d2530;--s:#5f6b7a;--l:#dfe4ea;--a:#1f6fd1;--z:#2a9d3a;--c:#d62828}*{box-sizing:border-box}
 body{margin:0;background:#eef1f5;color:var(--t);font:15px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
@@ -44,7 +44,7 @@ form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4
 </head>
 <body>
 <header>
-  <div><span id="kropka" class="kropka" title="stan sterownika"></span><b>Sterownik AC/LP</b> <span id="wersja">panel zdalny v1.05</span></div>
+  <div><span id="kropka" class="kropka" title="stan sterownika"></span><b>Sterownik AC/LP</b> <span id="wersja">panel zdalny</span></div>
   <div class="hz"><span id="hz">łączenie…</span> <a id="wyloguj" class="ukryj" style="color:#a9b4c2;margin-left:10px" href="#">wyloguj</a></div>
 </header>
 <main>
@@ -98,7 +98,8 @@ form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4
   </div>
 </main>
 <script>
-const PANEL_WERSJA='1.07';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
+const PANEL_WERSJA='1.09';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
+document.getElementById('wersja').textContent='panel zdalny v'+PANEL_WERSJA;  // v1.09: od razu, przed opisem ze sterownika
 
 const T_STAN='aclp/esp/stan',T_OPIS='aclp/esp/opis',T_ONLINE='aclp/esp/online',T_ACK='aclp/esp/ack',T_SET='aclp/cmd/set';
 const $=id=>document.getElementById(id);
@@ -119,9 +120,8 @@ const SEK=[
   {id:'ust',n:'Ustawienia',k:UST.reduce((a,u)=>a.concat(u.k),['prog'])},
   {id:'reczny',n:'Sterowanie ręczne',k:['sac','slp']},
   {id:'stat',n:'Statystyki',k:[]},
-  {id:'akt',n:'Aktualizacja',k:['ota']},
-  {id:'inne',n:'Inne',k:[]}
-];
+  {id:'akt',n:'Aktualizacja',k:['ota']}
+];  // v1.08: dawna sekcja "Inne" jest grupą w Ustawieniach
 // pełne opisy nastaw (jak na stronie sterownika)
 const OPIS={
   acmin:'Napięcie awaryjne. Gdy napięcie akumulatora utrzymuje się na tym poziomie lub niżej przez 5 minut, sieć AC zostaje dołączona także w drogiej strefie (szczyt), żeby nie rozładować akumulatora.',
@@ -142,7 +142,7 @@ const OPIS={
   akuah:'Pojemność znamionowa (albo zmierzona) akumulatora. Używana przez licznik Ah (SoC z prądu falownika), kotwicę „pusty” i czas „pozostało” na kafelku. Po zmianie SoC licznika zostaje zachowany.',
   slp:'Wymuszenie stanu obwodu LP niezależnie od automatyki. Wraca do trybu automatycznego samoczynnie po czasie podanym w nazwie.'
 };
-// pola stanu pokazywane w kafelkach i pasku (reszta -> sekcja "Inne")
+// pola stanu pokazywane w kafelkach i pasku (reszta -> grupa "Inne" w Ustawieniach)
 const POLA_ZNANE=['imax','imaxf','atania','zuzinfo','lpsoc','lppr','pvu','pvi','ufal','urozn','kpel','kpus','kotwh','putr','obec','kotwutr','wout','zuzt','zuzw','zuzm','zuzj','typj','plan','akuah','isr','pbat','bpoz','bkier','zegfal','ubat','soc','socz','ibat','trend','ac','acdol','usiec','lp','lpzal','lpmin','pvw','pvdz','pvwcz','pvmies','pvbrak',
   'pogdz','progdz','pogj','progj','zauf','zaufz','fal','zegar',
   'acw','achz','acdzt','acdzd','acwczt','acwczd','acmt','acmd','acbrak','otatest','pbat','bpoz','bkier','zegfal'];
@@ -268,7 +268,7 @@ $('kafle').onclick=e=>{
   const a=e.target.closest('[data-sek]');if(!a)return;const p=a.dataset.sek.split(':');idz(p[0],p[1])};
 
 function nawigacja(){
-  $('nav').innerHTML=SEK.filter(s=>s.id!=='inne'||inneMa()).map(s=>`<a class="${s.id===sek?'akt':'b'}" data-sek="${s.id}">${s.n}</a>`).join('');
+  $('nav').innerHTML=SEK.map(s=>`<a class="${s.id===sek?'akt':'b'}" data-sek="${s.id}">${s.n}</a>`).join('');
 }
 $('nav').onclick=e=>{const a=e.target.closest('[data-sek]');if(a)idz(a.dataset.sek)};
 function idz(id,cel){sek=id;nawigacja();sekcja();
@@ -304,6 +304,11 @@ function sekcja(){
     let u='<p class="op">Wszystkie ustawienia na jednej stronie; kafelek przenosi do swojej sekcji. Kliknięcie kafelka Pogoda pobiera prognozę teraz.</p>';
     UST.forEach(g=>{let w='';g.k.forEach(k=>{const p=znajdz(k);if(p)w+=wierszNastawy(p)});
       u+=`<div class="us" id="u_${g.id}"><h3>${g.n}</h3>${w?'<table>'+w+'</table>':'<p class="op">Sterownik nie udostępnia tej nastawy (starsza wersja programu).</p>'}`+(g.id==='zuz'?'<p class="op">Prognoza: średnia ważona 3 ostatnich dób tego samego typu (50 / 30 / 20 %), osobno dni robocze i wolne (soboty, niedziele, święta); obecność w dzień roboczy między 8 a 16 = urlop; poprawka pogodowa uczona z historii. Plan ładowania jest na razie <b>podglądem</b> - nie zmienia sterowania.<br><span id="planTxt">'+esc(stan.plan||'')+'</span></p>':'')+'</div>'});
+    if(inneMa()){  // v1.08: pola, nastawy i akcje, których panel nie zna (dawna sekcja "Inne")
+      const pol=innePola();let w='';inneNast().forEach(p=>w+=wierszNastawy(p));inneAkc().forEach(a=>w+=wierszAkcji(a));
+      u+='<div class="us" id="u_inne"><h3>Inne</h3><p class="op">Dane i nastawy sterownika, których ta wersja panelu nie zna.</p>'+
+        (pol.length?'<table>'+pol.map(p=>`<tr><td>${esc(p.n)}</td><td id="w_${p.k}"></td></tr>`).join('')+'</table>':'')+(w?'<table>'+w+'</table>':'')+'</div>';
+    }
     u+='<h2 class="lok">Tylko w sieci lokalnej (tu do odczytu) <button class="b" id="lokOdsw">Odśwież</button> <button class="b" id="lokSkan">Skanuj sieci WiFi</button> <span id="lokInfo" class="op"></span></h2><div id="lok" class="ro">'+(htmlOst.lok||'<p class="op">Wczytywanie…</p>')+'</div>';
     $('sekcja').innerHTML=u;if(htmlOst.lok)tylkoOdczyt($('lok'));wartosci();if(!htmlOst.lok||Date.now()-htmlT.lok>60000)htmlPobierz('lok');return;
   }
@@ -312,11 +317,7 @@ function sekcja(){
     $('sekcja').innerHTML=h;htmlPobierz('stat');return;
   }
   let w='';
-  if(S.id==='inne'){
-    const pol=innePola();
-    if(pol.length){h+='<h4>Pozostałe dane</h4><table>'+pol.map(p=>`<tr><td>${esc(p.n)}</td><td id="w_${p.k}"></td></tr>`).join('')+'</table>'}
-    inneNast().forEach(p=>w+=wierszNastawy(p));inneAkc().forEach(a=>w+=wierszAkcji(a));
-  }else S.k.forEach(k=>{const p=znajdz(k);if(!p)return;w+=(opis.akcje||[]).includes(p)?wierszAkcji(p):wierszNastawy(p)});
+  S.k.forEach(k=>{const p=znajdz(k);if(!p)return;w+=(opis.akcje||[]).includes(p)?wierszAkcji(p):wierszNastawy(p)});
   if(w)h+='<table>'+w+'</table>';
   $('sekcja').innerHTML=h;wartosci();
 }
