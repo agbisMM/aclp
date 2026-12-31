@@ -99,7 +99,7 @@ form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4
   </div>
 </main>
 <script>
-const PANEL_WERSJA='1.11';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
+const PANEL_WERSJA='1.12';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
 document.getElementById('wersja').textContent='panel zdalny v'+PANEL_WERSJA;  // v1.09: od razu, przed opisem ze sterownika
 
 const T_STAN='aclp/esp/stan',T_OPIS='aclp/esp/opis',T_ONLINE='aclp/esp/online',T_ACK='aclp/esp/ack',T_SET='aclp/cmd/set';
@@ -119,7 +119,7 @@ const UST=[
 const SEK=[
   {id:'wyk',n:'Wykresy',k:['wyk']},
   {id:'ust',n:'Ustawienia',k:UST.reduce((a,u)=>a.concat(u.k),['prog'])},
-  {id:'reczny',n:'Sterowanie ręczne',k:['sac','slp','cystart','cystop']},
+  {id:'reczny',n:'Sterowanie ręczne',k:['cystart','cystop','sac','slp','restart']},
   {id:'stat',n:'Statystyki',k:[]},
   {id:'akt',n:'Aktualizacja',k:['ota']}
 ];  // v1.08: dawna sekcja "Inne" jest grupą w Ustawieniach
@@ -300,6 +300,10 @@ function wierszNastawy(p){
 }
 function wierszAkcji(a){return `<tr><td><b>${esc(a.n)}</b><div class="status" id="s_${a.k}"></div></td><td class="p"><button data-a="${a.k}">Wykonaj</button></td></tr>`}
 
+function cyTrwa(){return num(stan.cye)&&stan.cye>0}
+function wierszCyklu(){const t=cyTrwa();
+  return `<tr><td><b>Pomiar pojemności akumulatora</b><div class="op" id="cyStan">${t?esc(stan.cyt||'cykl trwa'):'cykl nie trwa (pełne ładowanie, czekanie na pełnym, rozładowanie z końcem w nocy, ładowanie; zwykle 2-3 doby)'}</div><div class="status" id="s_cystart"></div><div class="status" id="s_cystop"></div></td>`+
+    `<td class="p"><button id="cyBtn" data-a="${t?'cystop':'cystart'}">${t?'Przerwij cykl':'Wykonaj cykl pomiarowy'}</button></td></tr>`}
 function sekcja(){
   $('sWyk').classList.toggle('ukryj',sek!=='wyk');$('sAkt').classList.toggle('ukryj',sek!=='akt');
   $('sekcja').classList.toggle('ukryj',sek==='wyk'||sek==='akt');
@@ -326,7 +330,10 @@ function sekcja(){
     $('sekcja').innerHTML=h;htmlPobierz('stat');return;
   }
   let w='';
-  S.k.forEach(k=>{const p=znajdz(k);if(!p)return;w+=(opis.akcje||[]).includes(p)?wierszAkcji(p):wierszNastawy(p)});
+  S.k.forEach(k=>{
+    if(k==='cystop')return;
+    if(k==='cystart'){if(znajdz('cystart'))w+=wierszCyklu();return}  // v1.12: pomiar pojemności - jedna pozycja, przycisk Wykonaj / Przerwij
+    const p=znajdz(k);if(!p)return;w+=(opis.akcje||[]).includes(p)?wierszAkcji(p):wierszNastawy(p)});
   if(w)h+='<table>'+w+'</table>';
   $('sekcja').innerHTML=h;wartosci();
 }
@@ -346,6 +353,8 @@ document.addEventListener('input',e=>{if(e.target.id&&e.target.id.startsWith('i_
 
 function wartosci(){
   if($('planTxt'))$('planTxt').textContent=stan.plan||'';
+  if($('cyBtn')){const t=cyTrwa();$('cyBtn').dataset.a=t?'cystop':'cystart';$('cyBtn').textContent=t?'Przerwij cykl':'Wykonaj cykl pomiarowy';
+    $('cyStan').textContent=t?(stan.cyt||'cykl trwa'):'cykl nie trwa (pełne ładowanie, czekanie na pełnym, rozładowanie z końcem w nocy, ładowanie; zwykle 2-3 doby)'}
   if(!opis)return;
   for(const p of opis.nastawy||[]){
     if(p.opcje){p.opcje.forEach((_,i)=>{const a=$('o_'+p.k+'_'+i);if(a)a.className=(stan[p.k]==i)?'akt':'b'});continue}
