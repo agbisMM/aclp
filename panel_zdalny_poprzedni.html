@@ -99,7 +99,7 @@ form.log{display:grid;gap:10px;max-width:360px}form.log label{display:grid;gap:4
   </div>
 </main>
 <script>
-const PANEL_WERSJA='1.12';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
+const PANEL_WERSJA='1.13';  // wersja panelu zdalnego (zmieniać przy każdej nowej wersji pliku)
 document.getElementById('wersja').textContent='panel zdalny v'+PANEL_WERSJA;  // v1.09: od razu, przed opisem ze sterownika
 
 const T_STAN='aclp/esp/stan',T_OPIS='aclp/esp/opis',T_ONLINE='aclp/esp/online',T_ACK='aclp/esp/ack',T_SET='aclp/cmd/set';
@@ -144,7 +144,7 @@ const OPIS={
   slp:'Wymuszenie stanu obwodu LP niezależnie od automatyki. Wraca do trybu automatycznego samoczynnie po czasie podanym w nazwie.'
 };
 // pola stanu pokazywane w kafelkach i pasku (reszta -> grupa "Inne" w Ustawieniach)
-const POLA_ZNANE=['cye','cyt','cyi','cyk','cyp','outva','cosf','pojah','soh','imax','imaxf','atania','zuzinfo','lpsoc','lppr','pvu','pvi','ufal','urozn','kpel','kpus','kotwh','putr','obec','kotwutr','wout','zuzt','zuzw','zuzm','zuzj','typj','plan','akuah','isr','pbat','bpoz','bkier','zegfal','ubat','soc','socz','ibat','trend','ac','acdol','usiec','lp','lpzal','lpmin','pvw','pvdz','pvwcz','pvmies','pvbrak',
+const POLA_ZNANE=['bpk','acrozb','adsalarm','cye','cyt','cyi','cyk','cyp','outva','cosf','pojah','soh','imax','imaxf','atania','zuzinfo','lpsoc','lppr','pvu','pvi','ufal','urozn','kpel','kpus','kotwh','putr','obec','kotwutr','wout','zuzt','zuzw','zuzm','zuzj','typj','plan','akuah','isr','pbat','bpoz','bkier','zegfal','ubat','soc','socz','ibat','trend','ac','acdol','usiec','lp','lpzal','lpmin','pvw','pvdz','pvwcz','pvmies','pvbrak',
   'pogdz','progdz','pogj','progj','zauf','zaufz','fal','zegar',
   'acw','achz','acdzt','acdzd','acwczt','acwczd','acmt','acmd','acbrak','otatest','pbat','bpoz','bkier','zegfal'];
 
@@ -218,14 +218,16 @@ function kafle(){
   if(soc!==null)m+=`<div class="pas"><i style="width:${soc}%;background:${soc<20?'#d62828':soc<50?'#e08a00':'#2a9d3a'}"></i></div>SoC <b>${soc} %</b>`+(S.socz?' '+esc(S.socz).replace(' - ','<br>(')+(/ - /.test(S.socz)?')':''):'');
   const zn=(v,d)=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(d);
   if(num(S.ibat)&&!/^brak/.test(S.fal||'')){m+='<br>prąd <b>'+zn(S.ibat,0)+' A</b>'+(num(S.pbat)?', moc <b>'+zn(S.pbat,1).replace('.',',')+' W</b>':'');
-    if(num(S.bpoz)&&S.bkier)m+='<br>pozostało: <b>'+(S.bpoz>99?'&gt; 99':S.bpoz.toFixed(1).replace('.',','))+' h</b> '+(S.bkier>0?'ładowania':'rozładowania')+(num(S.isr)?' (średnio '+Math.abs(S.isr).toFixed(1).replace('.',',')+' A)':'')}
+    const pk=num(S.bpk)?S.bpk:S.bkier;  // v1.13: "pozostało" wg średniej, strzałka wg prądu bieżącego
+    if(num(S.bpoz)&&pk)m+='<br>pozostało: <b>'+(S.bpoz>99?'&gt; 99':S.bpoz.toFixed(1).replace('.',','))+' h</b> '+(pk>0?'ładowania':'rozładowania')+(num(S.isr)?' (średnio '+Math.abs(S.isr).toFixed(1).replace('.',',')+' A)':'')}
+  if(S.adsalarm)m+='<br><b style="color:#d62828">'+(S.adsalarm==1?'pomiar napięcia sterownika niemożliwy - napięcie z falownika':'rozbieżność pomiarów napięcia sterownik / falownik - sprawdź miernikiem')+'</b>';  // v1.13
   const kier=num(S.bkier)?S.bkier:0;
   h+=kafel('Akumulator','so',f(S.ubat,2,'V')+(kier>0?' <span class="str" style="color:#2a9d3a" title="ładowanie">↑</span>':kier<0?' <span class="str" style="color:#d62828" title="rozładowanie">↓</span>':''),m,'ust:aku');
   // sieć AC: stan, pobór z podziałem na strefy, napięcie i częstotliwość
   const dol=S.acdol!==undefined?S.acdol:/^dołączona/.test(S.ac||'');
   const kw=v=>num(v)?v.toFixed(2):'-',su=(a,b)=>num(a)&&num(b)?(a+b).toFixed(2):'-';
   const brakF=/^brak/.test(S.fal||'');
-  m=(dol?'sieć AC dołączona do falownika':'sieć AC odłączona od falownika')+(dol&&!brakF&&num(S.usiec)&&S.usiec<5?' (brak napięcia sieci)':'')+(S.sac?' <b>(wymuszone zdalnie)</b>':'')+
+  m=(dol?'sieć AC dołączona do falownika':'sieć AC odłączona od falownika')+(S.acrozb==1?' <b style="color:#d62828">STYCZNIK NIE ROZŁĄCZA</b>':S.acrozb==2?' <b style="color:#d62828">(brak napięcia sieci - awaria sieci albo stycznika)</b>':dol&&!brakF&&num(S.usiec)&&S.usiec<5?' (brak napięcia sieci)':'')+(S.sac?' <b>(wymuszone zdalnie)</b>':'')+
     '<br>'+(dol?'przekaźnik wyłączony':'przekaźnik załączony')+'<br>Energia pobrana [kWh]:'+
     (()=>{const tn=S.atania===1,ct=num(S.atania)?(tn?' class="zt"':''):'',cd=num(S.atania)?(tn?'':' class="zd"'):'';  // v1.06: bieżąca strefa
     return `<table class="mt"><tr><td></td><td${ct}>tania</td><td${cd}>droga</td><td>razem</td></tr>`+
